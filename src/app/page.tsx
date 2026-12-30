@@ -70,6 +70,7 @@ import {
   Edit3
 } from 'lucide-react'
 import { AI_MODELS, ModelId } from '@/config/models'
+import { normalizeByokKeys } from '@/lib/ai/keys'
 import { motion, AnimatePresence, useScroll, useMotionValue, useSpring, useTransform, useMotionValueEvent } from 'framer-motion'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -1214,6 +1215,44 @@ export default function ChatPage() {
     loadModelPreference()
   }, [user])
 
+  // One-time migration: move legacy localStorage BYOK keys into the encrypted
+  // server vault, then clear them from the browser. Only clears localStorage when
+  // every key upload succeeds, so a failed upload can be retried next load.
+  useEffect(() => {
+    if (!user) return
+    const legacyRaw = localStorage.getItem('Frow_keys')
+    if (!legacyRaw) return
+
+    let cancelled = false
+    const migrate = async () => {
+      let allSucceeded = true
+      try {
+        const normalized = normalizeByokKeys(JSON.parse(legacyRaw))
+        if (normalized) {
+          for (const provider of ['groq', 'gemini', 'openai'] as const) {
+            const key = normalized[provider]
+            if (!key) continue
+            const res = await fetch('/api/byok', {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ provider, key }),
+            })
+            if (!res.ok) allSucceeded = false
+          }
+        }
+      } catch {
+        allSucceeded = false
+      }
+      if (!cancelled && allSucceeded) {
+        localStorage.removeItem('Frow_keys')
+      }
+    }
+    migrate()
+    return () => {
+      cancelled = true
+    }
+  }, [user])
+
   // Save model preference when changed
   const handleModelChange = async (model: ModelId) => {
     setSelectedModel(model)
@@ -2301,30 +2340,6 @@ export default function ChatPage() {
 
     let finalContent = ''
     try {
-      let byokKeys: { groq?: string; gemini?: string; openai?: string } | undefined
-      try {
-        const savedKeys = localStorage.getItem('Frow_keys')
-        if (savedKeys) {
-          const parsed = JSON.parse(savedKeys)
-          if (parsed && typeof parsed === 'object') {
-            const clean: Record<string, string> = {}
-            if (typeof parsed.groq === 'string' && parsed.groq.trim()) clean.groq = parsed.groq.trim()
-            if (typeof parsed.gemini === 'string' && parsed.gemini.trim()) clean.gemini = parsed.gemini.trim()
-            if (typeof parsed.openai === 'string' && parsed.openai.trim()) {
-              const val = parsed.openai.trim()
-              if (!clean.groq && val.startsWith('gsk_')) {
-                clean.groq = val
-              } else if (!clean.gemini && val.startsWith('AIza')) {
-                clean.gemini = val
-              } else {
-                clean.openai = val
-              }
-            }
-            if (Object.keys(clean).length > 0) byokKeys = clean
-          }
-        }
-      } catch {}
-
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2334,7 +2349,6 @@ export default function ChatPage() {
           messages: messages.slice(-20), // Send last 20 messages for context
           chatId,
           selectedModel: selectedModel !== 'auto' ? selectedModel : undefined,
-          byokKeys,
         }),
         signal: abortControllerRef.current.signal
       })
@@ -3543,33 +3557,34 @@ export default function ChatPage() {
 function SettingsModal({ onClose, shortcuts, updateShortcut, resetShortcuts }: { onClose: () => void, shortcuts: any, updateShortcut: (id: ShortcutId, key: string) => void, resetShortcuts: () => void }) {
   const [activeTab, setActiveTab] = useState<'general' | 'personalization' | 'shortcuts'>('general')
   const [keys, setKeys] = useState({ groq: '', gemini: '', openai: '' })
+  const [configured, setConfigured] = useState({ groq: false, gemini: false, openai: false })
+  const [removing, setRemoving] = useState<null | 'groq' | 'gemini' | 'openai'>(null)
   const [profile, setProfile] = useState({ custom_instructions: '', ai_memory: [] as string[] })
   const [newMemory, setNewMemory] = useState('')
   const [saving, setSaving] = useState(false)
   const { toast } = useToast()
   const supabase = createClient()
 
-  useEffect(() => {
-    // Load local keys
-    const saved = localStorage.getItem('Frow_keys')
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved)
-        if (parsed && typeof parsed === 'object') {
-          let groq = typeof parsed.groq === 'string' ? parsed.groq : ''
-          let gemini = typeof parsed.gemini === 'string' ? parsed.gemini : ''
-          let openai = typeof parsed.openai === 'string' ? parsed.openai : ''
-          if (!groq && openai.startsWith('gsk_')) {
-            groq = openai
-            openai = ''
-          } else if (!gemini && openai.startsWith('AIza')) {
-            gemini = openai
-            openai = ''
-          }
-          setKeys({ groq, gemini, openai })
-        }
-      } catch (e) {}
+  // Load only whether keys are configured; key values are never sent to the client.
+  const loadByokStatus = async () => {
+    try {
+      const res = await fetch('/api/byok')
+      if (!res.ok) return
+      const data = await res.json().catch(() => null)
+      if (data?.configured) {
+        setConfigured({
+          groq: Boolean(data.configured.groq),
+          gemini: Boolean(data.configured.gemini),
+          openai: Boolean(data.configured.openai),
+        })
+      }
+    } catch {
+      // Non-fatal: status badges simply stay unset.
     }
+  }
+
+  useEffect(() => {
+    loadByokStatus()
 
     // Load server profile
     const loadProfile = async () => {
@@ -3595,7 +3610,22 @@ function SettingsModal({ onClose, shortcuts, updateShortcut, resetShortcuts }: {
   const saveAll = async () => {
     setSaving(true)
     try {
-      localStorage.setItem('Frow_keys', JSON.stringify(keys))
+      // Persist any newly entered keys to the encrypted server vault.
+      // Empty inputs are treated as "leave unchanged"; use Remove to clear a key.
+      for (const provider of ['groq', 'gemini', 'openai'] as const) {
+        const key = keys[provider].trim()
+        if (!key) continue
+        const res = await fetch('/api/byok', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ provider, key }),
+        })
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}))
+          throw new Error(data.error || `Failed to save ${provider} key`)
+        }
+      }
+
       const { data: { user } } = await supabase.auth.getUser()
       if (user) {
         const { error } = await supabase.from('profiles').upsert({
@@ -3606,12 +3636,34 @@ function SettingsModal({ onClose, shortcuts, updateShortcut, resetShortcuts }: {
         })
         if (error) throw error
       }
+
+      // Clear the write-only inputs now that the server holds the keys.
+      setKeys({ groq: '', gemini: '', openai: '' })
+      await loadByokStatus()
       toast("Configuration updated", "success")
       onClose()
     } catch (err: any) {
       toast(`Save failed: ${err.message}`, "error")
     } finally {
       setSaving(false)
+    }
+  }
+
+  const removeStoredKey = async (provider: 'groq' | 'gemini' | 'openai') => {
+    setRemoving(provider)
+    try {
+      const res = await fetch(`/api/byok?provider=${provider}`, { method: 'DELETE' })
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        throw new Error(data.error || `Failed to remove ${provider} key`)
+      }
+      setConfigured(prev => ({ ...prev, [provider]: false }))
+      setKeys(prev => ({ ...prev, [provider]: '' }))
+      toast(`${provider} key removed`, "success")
+    } catch (err: any) {
+      toast(`Remove failed: ${err.message}`, "error")
+    } finally {
+      setRemoving(null)
     }
   }
 
@@ -3681,41 +3733,77 @@ function SettingsModal({ onClose, shortcuts, updateShortcut, resetShortcuts }: {
                 <div className="p-4 rounded-2xl bg-purple-500/10 border border-purple-500/20 text-xs text-purple-300">
                   <p className="font-semibold mb-1">Bring Your Own Key (BYOK)</p>
                   <p className="text-[11px] text-gray-300">
-                    Add your personal API keys to bypass rate limits and server quotas. Keys are stored locally in your browser and sent directly with your chat requests.
+                    Add your personal API keys to bypass rate limits and server quotas. Keys are encrypted and stored server-side; they are never exposed to the browser.
                   </p>
                 </div>
 
                 <div className="space-y-2">
-                  <label className="text-[9px] font-black uppercase tracking-[0.4em] text-gray-400 ml-2">Groq API Key (Speed &amp; Coding)</label>
+                  <div className="flex items-center justify-between ml-2">
+                    <label className="text-[9px] font-black uppercase tracking-[0.4em] text-gray-400">Groq API Key (Speed &amp; Coding)</label>
+                    {configured.groq && (
+                      <button
+                        type="button"
+                        onClick={() => removeStoredKey('groq')}
+                        disabled={removing === 'groq'}
+                        className="text-[9px] font-black uppercase tracking-widest text-emerald-400/80 hover:text-red-400 transition-colors disabled:opacity-40"
+                      >
+                        {removing === 'groq' ? 'Removing…' : 'Stored ✓ Remove'}
+                      </button>
+                    )}
+                  </div>
                   <Input 
                     type="password" 
                     value={keys.groq} 
                     onChange={(e) => setKeys({...keys, groq: e.target.value})} 
-                    placeholder="gsk_••••••••••••••••••••••••••••••••••••" 
+                    placeholder={configured.groq ? 'Stored securely — enter a new key to replace' : 'gsk_••••••••••••••••••••••••••••••••••••'} 
                     className="bg-white/5 py-6 rounded-2xl border-white/5 focus:ring-1 focus:ring-purple-500/30 font-mono text-xs" 
                   />
                   <p className="text-[10px] text-gray-500 ml-2">Powers Llama 3.3, 3.1, and ultra-fast generation.</p>
                 </div>
 
                 <div className="space-y-2">
-                  <label className="text-[9px] font-black uppercase tracking-[0.4em] text-gray-400 ml-2">Google Gemini API Key (Vision &amp; Multimodal)</label>
+                  <div className="flex items-center justify-between ml-2">
+                    <label className="text-[9px] font-black uppercase tracking-[0.4em] text-gray-400">Google Gemini API Key (Vision &amp; Multimodal)</label>
+                    {configured.gemini && (
+                      <button
+                        type="button"
+                        onClick={() => removeStoredKey('gemini')}
+                        disabled={removing === 'gemini'}
+                        className="text-[9px] font-black uppercase tracking-widest text-emerald-400/80 hover:text-red-400 transition-colors disabled:opacity-40"
+                      >
+                        {removing === 'gemini' ? 'Removing…' : 'Stored ✓ Remove'}
+                      </button>
+                    )}
+                  </div>
                   <Input 
                     type="password" 
                     value={keys.gemini} 
                     onChange={(e) => setKeys({...keys, gemini: e.target.value})} 
-                    placeholder="AIzaSy••••••••••••••••••••••••••••••••" 
+                    placeholder={configured.gemini ? 'Stored securely — enter a new key to replace' : 'AIzaSy••••••••••••••••••••••••••••••••'} 
                     className="bg-white/5 py-6 rounded-2xl border-white/5 focus:ring-1 focus:ring-purple-500/30 font-mono text-xs" 
                   />
                   <p className="text-[10px] text-gray-500 ml-2">Powers Gemini 2.5 Flash and multimodal/image queries.</p>
                 </div>
 
                 <div className="space-y-2">
-                  <label className="text-[9px] font-black uppercase tracking-[0.4em] text-gray-400 ml-2">OpenAI API Key (Fallback)</label>
+                  <div className="flex items-center justify-between ml-2">
+                    <label className="text-[9px] font-black uppercase tracking-[0.4em] text-gray-400">OpenAI API Key (Fallback)</label>
+                    {configured.openai && (
+                      <button
+                        type="button"
+                        onClick={() => removeStoredKey('openai')}
+                        disabled={removing === 'openai'}
+                        className="text-[9px] font-black uppercase tracking-widest text-emerald-400/80 hover:text-red-400 transition-colors disabled:opacity-40"
+                      >
+                        {removing === 'openai' ? 'Removing…' : 'Stored ✓ Remove'}
+                      </button>
+                    )}
+                  </div>
                   <Input 
                     type="password" 
                     value={keys.openai} 
                     onChange={(e) => setKeys({...keys, openai: e.target.value})} 
-                    placeholder="sk-••••••••••••••••••••••••••••••••••••" 
+                    placeholder={configured.openai ? 'Stored securely — enter a new key to replace' : 'sk-••••••••••••••••••••••••••••••••••••'} 
                     className="bg-white/5 py-6 rounded-2xl border-white/5 focus:ring-1 focus:ring-purple-500/30 font-mono text-xs" 
                   />
                   <p className="text-[10px] text-gray-500 ml-2">Powers OpenAI fallback models.</p>

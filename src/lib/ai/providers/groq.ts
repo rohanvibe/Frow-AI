@@ -33,10 +33,13 @@ export class GroqProvider extends BaseProvider {
     const data = await response.json();
     
     if (data.error) {
-      throw new Error(`Groq API Error: ${data.error.message || JSON.stringify(data.error)}`);
+      throw new Error(`Groq API Error: ${this.sanitizeErrorMessage(data.error.message || JSON.stringify(data.error))}`);
     }
     
-    const message = data.choices[0].message;
+    const message = data.choices?.[0]?.message;
+    if (!message) {
+      throw new Error(`Groq API Error: ${this.sanitizeErrorMessage('Empty response from provider')}`);
+    }
 
     return {
       content: message.content || '',

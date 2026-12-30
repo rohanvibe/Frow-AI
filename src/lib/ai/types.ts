@@ -45,7 +45,7 @@ export interface AIProvider {
 }
 
 export interface ModelConfig {
-  provider: 'groq' | 'gemini';
+  provider: 'groq' | 'gemini' | 'openai';
   model: string;
   apiKey: string;
   baseURL: string;

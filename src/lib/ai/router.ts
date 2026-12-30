@@ -19,7 +19,22 @@ export class InvalidModelError extends Error {
 export const MODEL_PROVIDERS: Record<string, string> = {
   'openai/gpt-oss-120b': 'groq',
   'gemini-2.5-flash': 'gemini',
+  'gpt-4o-mini': 'openai',
+  'gpt-4o': 'openai',
 };
+
+/**
+ * Determine which provider owns a model ID.
+ */
+export function getProviderForModel(model: string): string {
+  if (MODEL_PROVIDERS[model]) return MODEL_PROVIDERS[model];
+  if (model.startsWith('gpt-') || /^o[134]($|-)/.test(model)) return 'openai';
+  if (model.includes('gemini')) return 'gemini';
+  if (model === 'openai/gpt-oss-120b' || model.includes('llama') || model.includes('mixtral') || model.includes('groq')) {
+    return 'groq';
+  }
+  return 'groq';
+}
 
 export class AIRouter {
   /**
@@ -33,7 +48,7 @@ export class AIRouter {
 
     // 1. Explicit Model Selection: Preserve user choice & validate required capabilities
     if (selectedModel && selectedModel !== 'auto') {
-      const provider = MODEL_PROVIDERS[selectedModel] || (selectedModel.includes('gemini') ? 'gemini' : 'groq');
+      const provider = getProviderForModel(selectedModel);
 
       // Capability check: reject requests requiring vision if model does not support it
       if (hasImage && !(VISION_MODELS as readonly string[]).includes(selectedModel)) {

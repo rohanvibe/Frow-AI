@@ -2,6 +2,8 @@ import { createClient } from '@/utils/supabase/server'
 import { NextResponse } from 'next/server'
 import { aiService } from '@/lib/ai'
 import { cleanGeneratedTitle, generateFallbackTitle, isDefaultChatTitle, isPromptEchoTitle } from '@/lib/chat/title'
+import type { BYOKKeys } from '@/lib/ai/keys'
+import { getUserByokKeys } from '@/lib/ai/byok-store.server'
 
 export const dynamic = 'force-dynamic'
 
@@ -50,6 +52,10 @@ export async function POST(req: Request) {
       }
     }
 
+    // Decrypt the authenticated user's stored BYOK keys for this request only.
+    // Keys never come from the request body and are never returned to the client.
+    const byokKeys: BYOKKeys | undefined = await getUserByokKeys(user.id)
+
     const conversation = Array.isArray(messages)
       ? messages
           .filter((item: any) => item && (item.role === 'user' || item.role === 'assistant') && typeof item.content === 'string')
@@ -74,6 +80,7 @@ export async function POST(req: Request) {
         }
       ], {
         max_tokens: 20,
+        byokKeys,
       })
 
       const generatedTitle = cleanGeneratedTitle(response?.content)

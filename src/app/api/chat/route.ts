@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server'
 import { createClient } from '@/utils/supabase/server'
 import { aiService } from '@/lib/ai'
 import { AIRouter, UnsupportedModelCapabilityError } from '@/lib/ai/router'
+import { collectSecretValues, redactError } from '@/lib/ai/keys'
+import { getUserByokKeys } from '@/lib/ai/byok-store.server'
 import { RoutingDecision } from '@/lib/ai/types'
 import {
   resolveImageIntent,
@@ -54,6 +56,7 @@ async function readRequestBodyWithinLimit(request: Request): Promise<{ text: str
 }
 
 export async function POST(req: Request) {
+  let redactionSecrets: string[] = []
   try {
     const contentLength = req.headers.get('content-length')
     if (contentLength && /^\d+$/.test(contentLength) && Number(contentLength) > MAX_CHAT_REQUEST_BYTES) {
@@ -94,16 +97,16 @@ export async function POST(req: Request) {
       skipSave,
       stream: requestedStream = true,
       selectedModel,
-      byokKeys: rawByokKeys,
     } = payload
 
-    const byokKeys = (rawByokKeys && typeof rawByokKeys === 'object' && !Array.isArray(rawByokKeys))
-      ? {
-          groq: typeof rawByokKeys.groq === 'string' && rawByokKeys.groq.trim() ? rawByokKeys.groq.trim() : undefined,
-          gemini: typeof rawByokKeys.gemini === 'string' && rawByokKeys.gemini.trim() ? rawByokKeys.gemini.trim() : undefined,
-          openai: typeof rawByokKeys.openai === 'string' && rawByokKeys.openai.trim() ? rawByokKeys.openai.trim() : undefined,
-        }
-      : undefined
+    // BYOK keys are resolved from the authenticated user's encrypted server vault.
+    // Client-supplied keys are never trusted or read from the request body.
+    const byokKeys = await getUserByokKeys(user.id)
+    redactionSecrets = collectSecretValues(byokKeys, [
+      process.env.GROQ_API_KEY,
+      process.env.GEMINI_API_KEY,
+      process.env.OPENAI_API_KEY,
+    ])
 
     if (rawHistory !== undefined && !Array.isArray(rawHistory)) {
       return NextResponse.json({ error: 'Messages must be an array' }, { status: 400 })
@@ -221,7 +224,7 @@ export async function POST(req: Request) {
 
     return createDirectStreamResponse(messageObj.content || '', detectedImages)
   } catch (error: any) {
-    console.error('Chat API Error:', error)
+    console.error('Chat API Error:', redactError(error, redactionSecrets))
     return NextResponse.json(
       { error: 'The chat request failed. Please try again.' },
       { status: 500 }

@@ -41,18 +41,22 @@ export class GeminiProvider extends BaseProvider {
     }
     
     const response = await fetch(
-      `${this.baseURL}/models/${this.model}:generateContent?key=${this.apiKey}`,
+      `${this.baseURL}/models/${encodeURIComponent(this.model)}:generateContent`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': this.apiKey,
+        },
         body: JSON.stringify(body),
       }
     );
 
     if (!response.ok) {
-      const error = await response.text();
-      console.error(`[GeminiProvider] API Error: ${response.status} - ${error}`);
-      throw new Error(`${this.name} API Error: ${response.status} - ${error}`);
+      const error = await response.text().catch(() => '');
+      const safeError = this.sanitizeErrorMessage(error);
+      console.error(`[GeminiProvider] API Error: ${response.status} - ${safeError}`);
+      throw new Error(`${this.name} API Error: ${response.status} - ${safeError}`);
     }
 
     const data = await response.json();
@@ -111,17 +115,20 @@ export class GeminiProvider extends BaseProvider {
     }
     
     const response = await fetch(
-      `${this.baseURL}/models/${this.model}:streamGenerateContent?alt=sse&key=${this.apiKey}`,
+      `${this.baseURL}/models/${encodeURIComponent(this.model)}:streamGenerateContent?alt=sse`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': this.apiKey,
+        },
         body: JSON.stringify(body),
       }
     );
 
     if (!response.ok) {
-      const error = await response.text();
-      throw new Error(`${this.name} API Error: ${response.status} - ${error}`);
+      const error = await response.text().catch(() => '');
+      throw new Error(`${this.name} API Error: ${response.status} - ${this.sanitizeErrorMessage(error)}`);
     }
 
     return this.transformGeminiStream(response);

@@ -1,6 +1,7 @@
 // Chat completion execution and error recovery orchestration
 import { NextResponse } from 'next/server'
 import { aiService, BYOKKeys } from '@/lib/ai'
+import { collectSecretValues, redactError, redactSecrets } from '@/lib/ai/keys'
 import { AIRouter } from '@/lib/ai/router'
 import { RoutingDecision } from '@/lib/ai/types'
 
@@ -45,6 +46,11 @@ export async function executeChatCompletion(
 
   const forcedModel = routingDecision.selectedModel
   const forcedProvider = routingDecision.provider
+  const secrets = collectSecretValues(byokKeys, [
+    process.env.GROQ_API_KEY,
+    process.env.GEMINI_API_KEY,
+    process.env.OPENAI_API_KEY,
+  ])
 
   let aiResponse: any
   try {
@@ -60,8 +66,9 @@ export async function executeChatCompletion(
       byokKeys,
     })
   } catch (error: any) {
-    console.error('[Chat API] AI Service Error:', error.message)
-    const errLower = (error.message || '').toLowerCase()
+    const safeErrorMessage = redactSecrets(error?.message || String(error), secrets)
+    console.error('[Chat API] AI Service Error:', safeErrorMessage)
+    const errLower = safeErrorMessage.toLowerCase()
 
     // If Groq returned "empty output" error and routing was automatic, escalate to Gemini.
     // If user explicitly selected this model, do not silently switch providers!
@@ -96,10 +103,11 @@ export async function executeChatCompletion(
         byokKeys,
       })
     } catch (retryError: any) {
-      console.error('[Chat API] Retry failed:', retryError)
+      const safeRetryError = redactError(retryError, secrets)
+      console.error('[Chat API] Retry failed:', safeRetryError)
 
       // Handle Groq strict tool failure by extracting the hallucinated code
-      const errMsg = retryError.message || ''
+      const errMsg = safeRetryError.message || ''
       if (errMsg.includes('failed_generation')) {
         try {
           const match =
@@ -139,7 +147,7 @@ export async function executeChatCompletion(
         } catch (e) {}
       }
 
-      throw retryError
+      throw safeRetryError
     }
   }
 

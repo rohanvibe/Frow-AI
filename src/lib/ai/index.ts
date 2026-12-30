@@ -2,19 +2,22 @@
 import { GroqProvider } from './providers/groq';
 import { GeminiProvider } from './providers/gemini';
 import { OpenAIProvider } from './providers/openai';
-import { AIRouter, MODEL_PROVIDERS } from './router';
+import { AIRouter, getProviderForModel } from './router';
 import { FALLBACK_CHAIN, VISION_MODELS } from '@/config/models';
+import {
+  collectSecretValues,
+  isUsableKeyForProvider,
+  normalizeByokKeys,
+  redactSecrets,
+} from './keys';
+import type { BYOKKeys, BYOKProvider } from './keys';
 import {
   ChatCompletionRequest,
   ChatCompletionResponse,
   RoutingDecision,
 } from './types';
 
-export interface BYOKKeys {
-  groq?: string;
-  gemini?: string;
-  openai?: string;
-}
+export type { BYOKKeys } from './keys';
 
 export class AIService {
   private providers: Map<string, any> = new Map();
@@ -29,8 +32,8 @@ export class AIService {
    */
   private initializeProviders() {
     // Initialize Groq (Qwen)
-    const groqApiKey = process.env.GROQ_API_KEY;
-    if (groqApiKey && !groqApiKey.startsWith('your_')) {
+    const groqApiKey = process.env.GROQ_API_KEY?.trim();
+    if (isUsableKeyForProvider('groq', groqApiKey)) {
       this.providers.set('openai/gpt-oss-120b', new GroqProvider(groqApiKey, 'openai/gpt-oss-120b'));
       console.log('[AIService] Groq provider initialized');
     } else {
@@ -38,8 +41,8 @@ export class AIService {
     }
 
     // Initialize Gemini
-    const geminiApiKey = process.env.GEMINI_API_KEY;
-    if (geminiApiKey && !geminiApiKey.startsWith('your_')) {
+    const geminiApiKey = process.env.GEMINI_API_KEY?.trim();
+    if (isUsableKeyForProvider('gemini', geminiApiKey)) {
       this.providers.set('gemini-2.5-flash', new GeminiProvider(geminiApiKey, 'gemini-2.5-flash'));
       console.log('[AIService] Gemini provider initialized');
     } else {
@@ -59,44 +62,47 @@ export class AIService {
 
   /**
    * Resolve an AI provider for a specific model, giving precedence to custom BYOK keys if provided.
+   * A key is only ever sent to the provider it belongs to.
    */
   public getProvider(
     model: string,
     byokKeys?: BYOKKeys
   ) {
-    if (byokKeys) {
-      const groqKey = byokKeys.groq || (byokKeys.openai?.startsWith('gsk_') ? byokKeys.openai : undefined);
-      const geminiKey = byokKeys.gemini || (byokKeys.openai?.startsWith('AIza') ? byokKeys.openai : undefined);
-      const openaiKey = byokKeys.openai?.startsWith('sk-') ? byokKeys.openai : undefined;
+    const providerType = getProviderForModel(model) as BYOKProvider;
+    const normalizedKeys = normalizeByokKeys(byokKeys);
+    const customKey = normalizedKeys?.[providerType];
 
-      const providerType = MODEL_PROVIDERS[model] || (model.includes('gemini') ? 'gemini' : (model.startsWith('gpt-') ? 'openai' : 'groq'));
-
-      if (providerType === 'groq' && groqKey && !groqKey.startsWith('your_')) {
-        return new GroqProvider(groqKey, model);
-      }
-
-      if (providerType === 'gemini' && geminiKey && !geminiKey.startsWith('your_')) {
-        return new GeminiProvider(geminiKey, model);
-      }
-
-      if (providerType === 'openai' && openaiKey && !openaiKey.startsWith('your_')) {
-        return new OpenAIProvider(openaiKey, model);
-      }
-
-      if (groqKey && !groqKey.startsWith('your_') && (model === 'openai/gpt-oss-120b' || model.includes('llama') || model.includes('mixtral') || model.includes('groq'))) {
-        return new GroqProvider(groqKey, model);
-      }
-
-      if (geminiKey && !geminiKey.startsWith('your_') && model.includes('gemini')) {
-        return new GeminiProvider(geminiKey, model);
-      }
-
-      if (openaiKey && !openaiKey.startsWith('your_')) {
-        return new OpenAIProvider(openaiKey, model.startsWith('gpt-') ? model : 'gpt-4o-mini');
-      }
+    if (isUsableKeyForProvider(providerType, customKey)) {
+      if (providerType === 'groq') return new GroqProvider(customKey, model);
+      if (providerType === 'gemini') return new GeminiProvider(customKey, model);
+      if (providerType === 'openai') return new OpenAIProvider(customKey, model);
     }
 
-    return this.providers.get(model);
+    const existingProvider = this.providers.get(model);
+    if (existingProvider) return existingProvider;
+
+    // Fall back to server environment keys for alternate model IDs in the same provider.
+    if (providerType === 'groq') {
+      const envKey = process.env.GROQ_API_KEY?.trim();
+      if (isUsableKeyForProvider('groq', envKey)) return new GroqProvider(envKey, model);
+    } else if (providerType === 'gemini') {
+      const envKey = process.env.GEMINI_API_KEY?.trim();
+      if (isUsableKeyForProvider('gemini', envKey)) return new GeminiProvider(envKey, model);
+    } else if (providerType === 'openai') {
+      const envKey = process.env.OPENAI_API_KEY?.trim();
+      if (isUsableKeyForProvider('openai', envKey)) return new OpenAIProvider(envKey, model);
+    }
+
+    return undefined;
+  }
+
+  private redactErrorText(error: unknown, byokKeys?: BYOKKeys): string {
+    const message = error instanceof Error ? error.message : String(error ?? '');
+    return redactSecrets(message, collectSecretValues(byokKeys, [
+      process.env.GROQ_API_KEY,
+      process.env.GEMINI_API_KEY,
+      process.env.OPENAI_API_KEY,
+    ]));
   }
 
   /**
@@ -278,11 +284,12 @@ export class AIService {
       console.log(`[AIService] Success with ${model}`);
       return response;
     } catch (error: any) {
-      console.error(`[AIService] Error with ${model}:`, error.message);
+      const safeErrorMessage = this.redactErrorText(error, byokKeys);
+      console.error(`[AIService] Error with ${model}:`, safeErrorMessage);
       
       // If user explicitly chose this model, do not silently switch providers on failure
       if (routingDecision.isExplicitChoice) {
-        throw new Error(`Model '${model}' failed: ${error.message}`);
+        throw new Error(`Model '${model}' failed: ${safeErrorMessage}`);
       }
 
       // Safe fallback allowed only for auto-selected models (preserving required capabilities)
@@ -294,7 +301,7 @@ export class AIService {
       }
 
       // No more fallbacks, throw error
-      throw new Error(`All providers failed. Last error: ${error.message}`);
+      throw new Error(`All providers failed. Last error: ${safeErrorMessage}`);
     }
   }
 
@@ -328,17 +335,14 @@ export class AIService {
       throw new Error(`No available providers for model: ${model}`);
     }
 
-    try {
-      console.log(`[AIService] Attempting stream with ${model} (attempt ${currentAttempted.length})`);
-      const stream = await provider.stream(request);
-      console.log(`[AIService] Stream started with ${model}`);
-      return stream;
-    } catch (error: any) {
-      console.error(`[AIService] Error with ${model}:`, error.message);
-      
+    // Pre-token failure handler shared by stream start and first-chunk read.
+    const handlePreTokenFailure = (error: unknown): Promise<ReadableStream> => {
+      const safeErrorMessage = this.redactErrorText(error, byokKeys);
+      console.error(`[AIService] Error with ${model}:`, safeErrorMessage);
+
       // If user explicitly chose this model, do not silently switch providers on failure
       if (routingDecision.isExplicitChoice) {
-        throw new Error(`Model '${model}' failed: ${error.message}`);
+        throw new Error(`Model '${model}' failed: ${safeErrorMessage}`);
       }
 
       // Safe fallback allowed only for auto-selected models (preserving required capabilities)
@@ -350,8 +354,76 @@ export class AIService {
       }
 
       // No more fallbacks, throw error
-      throw new Error(`All providers failed. Last error: ${error.message}`);
+      throw new Error(`All providers failed. Last error: ${safeErrorMessage}`);
+    };
+
+    let stream: ReadableStream<Uint8Array>;
+    try {
+      console.log(`[AIService] Attempting stream with ${model} (attempt ${currentAttempted.length})`);
+      stream = (await provider.stream(request)) as ReadableStream<Uint8Array>;
+      console.log(`[AIService] Stream started with ${model}`);
+    } catch (error: any) {
+      // Fetch rejection or non-2xx response: no tokens were emitted, fallback is safe.
+      return handlePreTokenFailure(error);
     }
+
+    // Prefetch the first chunk so a failure that happens before any token is still
+    // recoverable. Once content has been committed we never switch providers, because
+    // mixing two partial responses would corrupt the output.
+    const reader = stream.getReader();
+    let firstChunk: ReadableStreamReadResult<Uint8Array>;
+    try {
+      firstChunk = await reader.read();
+    } catch (error: any) {
+      await reader.cancel().catch(() => undefined);
+      // No token was emitted yet, so fallback is still safe.
+      return handlePreTokenFailure(error);
+    }
+
+    return this.createRedactedStream(reader, firstChunk, model, byokKeys);
+  }
+
+  /**
+   * Wrap a provider stream so that:
+   * - the already-prefetched first chunk is re-emitted first,
+   * - errors after output has started are redacted and surfaced instead of leaking keys,
+   * - cancellation propagates to the upstream reader.
+   */
+  private createRedactedStream(
+    reader: ReadableStreamDefaultReader<Uint8Array>,
+    firstChunk: ReadableStreamReadResult<Uint8Array>,
+    model: string,
+    byokKeys?: BYOKKeys
+  ): ReadableStream<Uint8Array> {
+    const redact = (error: unknown) => new Error(this.redactErrorText(error, byokKeys));
+
+    return new ReadableStream<Uint8Array>({
+      start: async (controller) => {
+        if (firstChunk.done) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(firstChunk.value);
+
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) {
+              controller.close();
+              return;
+            }
+            controller.enqueue(value);
+          }
+        } catch (error) {
+          // Content has already been emitted; do not fall back. Surface a clean,
+          // redacted error so the client can show a retry action.
+          const safe = redact(error);
+          console.error(`[AIService] Stream error after first token with ${model}:`, safe.message);
+          controller.error(safe);
+        }
+      },
+      cancel: (reason) => reader.cancel(reason).catch(() => undefined),
+    });
   }
 
   /**
