@@ -1166,6 +1166,8 @@ const cleanDisplayContent = (content: string) => {
 export default function ChatPage() {
 
   const [chats, setChats] = useState<Chat[]>([])
+  // currentChatId starts null — no chat is auto-selected on app open.
+  // A chat is only created when the user sends their first prompt (via createNewChat on sendMessage or the New Chat button).
   const [currentChatId, setCurrentChatId] = useState<string | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
   const [input, setInput] = useState('')
@@ -1378,8 +1380,10 @@ export default function ChatPage() {
   const [showLanding, setShowLanding] = useState(true)
   const [hasInteracted, setHasInteracted] = useState(false)
 
+  // Hide landing page immediately for signed-in users; wait for chats only for guests
   useEffect(() => {
-    if (user || chats.length > 0) setShowLanding(false)
+    if (user) setShowLanding(false)
+    else if (chats.length > 0) setShowLanding(false)
   }, [user, chats])
   const abortControllerRef = useRef<AbortController | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
