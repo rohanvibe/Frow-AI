@@ -3560,6 +3560,7 @@ function SettingsModal({ onClose, shortcuts, updateShortcut, resetShortcuts }: {
   const [configured, setConfigured] = useState({ groq: false, gemini: false, openai: false })
   const [removing, setRemoving] = useState<null | 'groq' | 'gemini' | 'openai'>(null)
   const [profile, setProfile] = useState({ custom_instructions: '', ai_memory: [] as string[] })
+  const [showMemories, setShowMemories] = useState(false)
   const [newMemory, setNewMemory] = useState('')
   const [saving, setSaving] = useState(false)
   const { toast } = useToast()
@@ -3675,6 +3676,21 @@ function SettingsModal({ onClose, shortcuts, updateShortcut, resetShortcuts }: {
 
   const removeMemory = (index: number) => {
     setProfile(prev => ({ ...prev, ai_memory: prev.ai_memory.filter((_, i) => i !== index) }))
+  }
+
+  /** Generate a detailed but concise summary from raw memory entries. */
+  const generateMemorySummary = (memories: string[]): string => {
+    if (!memories || memories.length === 0) return 'No memories saved yet.'
+    const summaryParts = memories
+      .slice(0, 3)
+      .map(m => {
+        const text = typeof m === 'string' ? m : JSON.stringify(m)
+        return text.length > 80 ? text.slice(0, 77) + '...' : text
+      })
+    if (memories.length > 3) {
+      return `${summaryParts.join('. ')}. And ${memories.length - 3} more saved fact${memories.length - 3 !== 1 ? 's' : ''}.`
+    }
+    return summaryParts.join('. ') + '.'
   }
 
   return (
@@ -3841,12 +3857,35 @@ function SettingsModal({ onClose, shortcuts, updateShortcut, resetShortcuts }: {
                     <Button onClick={addMemory} className="h-14 bg-white/5 hover:bg-white/10 border border-white/10 rounded-2xl px-6"><Plus className="w-5 h-5" /></Button>
                   </div>
                   <div className="space-y-3">
-                    {profile.ai_memory.map((mem, idx) => (
-                      <div key={idx} className="flex items-center justify-between p-5 rounded-2xl bg-white/2 border border-white/5 group hover:border-purple-500/20 transition-all">
-                        <span className="text-xs font-bold text-gray-400">{typeof mem === 'string' ? mem : JSON.stringify(mem)}</span>
-                        <button onClick={() => removeMemory(idx)} className="opacity-0 group-hover:opacity-100 transition-opacity text-red-500/50 hover:text-red-500 p-2"><Trash2 className="w-4 h-4" /></button>
+                    {profile.ai_memory.length > 0 && (
+                      <div className="mt-4 p-6 rounded-2xl bg-purple-500/10 border border-purple-500/20">
+                        <p className="text-[10px] font-black uppercase tracking-[0.3em] text-purple-300 mb-4">Your AI's Memory Summary</p>
+                        <p className="text-sm text-gray-300 leading-relaxed">
+                          {generateMemorySummary(profile.ai_memory)}
+                        </p>
+                        <p className="text-[8px] text-gray-500 mt-2">
+                          <span className="font-black uppercase tracking-[0.2em] cursor-pointer" onClick={() => setShowMemories(!showMemories)}>
+                            {showMemories ? 'Hide detailed memories' : 'View all memories'}
+                          </span>
+                        </p>
                       </div>
-                    ))}
+                    )}
+                    {showMemories && (
+                      <div className="mt-4 space-y-3 max-h-[400px] overflow-y-auto">
+                        {profile.ai_memory.map((mem, idx) => (
+                          <div 
+                            key={idx} 
+                            className="p-4 rounded-xl bg-white/5 border border-white/10 hover:border-purple-500/20 transition-all cursor-pointer"
+                            onClick={() => {
+                              toast(`Memory ${idx + 1}: ${typeof mem === 'string' ? mem : JSON.stringify(mem)}`, "info")
+                            }}
+                          >
+                            <div className="font-black text-[9px] uppercase tracking-[0.3em] text-purple-300 mb-1">{typeof mem === 'string' ? mem : 'Custom entry'}</div>
+                            <p className="text-xs text-gray-400 line-clamp-2">{typeof mem === 'string' ? mem : JSON.stringify(mem)}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                     {profile.ai_memory.length === 0 && (
                       <div className="py-12 text-center border-2 border-dashed border-white/5 rounded-4xl">
                         <p className="text-[10px] font-black uppercase tracking-[0.3em] text-gray-700">No memories saved</p>
