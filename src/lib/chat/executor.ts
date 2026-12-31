@@ -14,6 +14,37 @@ export interface CompletionExecutionResult {
   earlyResponse?: Response
 }
 
+export type ChatStreamExecutionResult =
+  | { stream: ReadableStream<Uint8Array>; toolCalls?: undefined; messageObj?: undefined; earlyContent?: undefined }
+  | { stream?: undefined; toolCalls: any[]; messageObj: { role: string; content: string; tool_calls?: any[] }; earlyContent?: undefined }
+  | { stream?: undefined; toolCalls?: undefined; messageObj?: undefined; earlyContent: string }
+
+/** Extracts hallucinated code from Groq strict-tool failed_generation errors. */
+function extractFailedGenerationContent(errMsg: string): string | null {
+  if (!errMsg.includes('failed_generation')) return null
+  try {
+    const match =
+      errMsg.match(/"failed_generation"\s*:\s*"([\s\S]*?)"\s*}/) ||
+      errMsg.match(/"failed_generation"\s*:\s*'(.*?)'\s*}/)
+    let unescaped = ''
+    if (match) {
+      unescaped = match[1].replace(/\\"/g, '"').replace(/\\n/g, '\n')
+    } else {
+      unescaped = errMsg.substring(errMsg.indexOf('"failed_generation"'))
+      unescaped = unescaped.replace(/\\"/g, '"').replace(/\\n/g, '\n')
+    }
+
+    if (unescaped.includes('"name": "python"')) {
+      const code = unescaped.split('"arguments":')[1]?.replace(/}$/, '').trim()
+      if (code) return `\`\`\`python\n${code}\n\`\`\``
+    } else if (unescaped.includes('"name": "calculator"')) {
+      const code = unescaped.split('"arguments":')[1]?.replace(/}$/, '').trim()
+      if (code) return `\`\`\`calculator\n${code}\n\`\`\``
+    }
+  } catch {}
+  return null
+}
+
 export interface ExecuteChatCompletionParams {
   apiMessages: any[]
   message?: string
@@ -108,43 +139,15 @@ export async function executeChatCompletion(
 
       // Handle Groq strict tool failure by extracting the hallucinated code
       const errMsg = safeRetryError.message || ''
-      if (errMsg.includes('failed_generation')) {
-        try {
-          const match =
-            errMsg.match(/"failed_generation"\s*:\s*"([\s\S]*?)"\s*}/) ||
-            errMsg.match(/"failed_generation"\s*:\s*'(.*?)'\s*}/)
-          let unescaped = ''
-          if (match) {
-            unescaped = match[1].replace(/\\"/g, '"').replace(/\\n/g, '\n')
-          } else if (errMsg.includes('failed_generation')) {
-            unescaped = errMsg.substring(errMsg.indexOf('"failed_generation"'))
-            unescaped = unescaped.replace(/\\"/g, '"').replace(/\\n/g, '\n')
-          }
-
-          if (unescaped.includes('"name": "python"')) {
-            const code = unescaped.split('"arguments":')[1]?.replace(/}$/, '').trim()
-            if (code) {
-              return {
-                messageObj: { role: 'assistant', content: `\`\`\`python\n${code}\n\`\`\`` },
-                earlyResponse: NextResponse.json({
-                  content: `\`\`\`python\n${code}\n\`\`\``,
-                  images: detectedImages,
-                }),
-              }
-            }
-          } else if (unescaped.includes('"name": "calculator"')) {
-            const code = unescaped.split('"arguments":')[1]?.replace(/}$/, '').trim()
-            if (code) {
-              return {
-                messageObj: { role: 'assistant', content: `\`\`\`calculator\n${code}\n\`\`\`` },
-                earlyResponse: NextResponse.json({
-                  content: `\`\`\`calculator\n${code}\n\`\`\``,
-                  images: detectedImages,
-                }),
-              }
-            }
-          }
-        } catch (e) {}
+      const extractedContent = extractFailedGenerationContent(errMsg)
+      if (extractedContent) {
+        return {
+          messageObj: { role: 'assistant', content: extractedContent },
+          earlyResponse: NextResponse.json({
+            content: extractedContent,
+            images: detectedImages,
+          }),
+        }
       }
 
       throw safeRetryError
@@ -163,4 +166,113 @@ export async function executeChatCompletion(
   }
 
   return { messageObj }
+}
+
+/**
+ * Streaming counterpart to executeChatCompletion. Opens a provider stream so
+ * tokens reach the client as they are generated, while keeping the same
+ * pre-token retry/fallback and structured tool-call handling.
+ */
+export async function executeChatStream(
+  params: ExecuteChatCompletionParams
+): Promise<ChatStreamExecutionResult> {
+  const {
+    apiMessages,
+    message,
+    isSimpleGreeting,
+    tools,
+    routingDecision,
+    byokKeys,
+  } = params
+
+  const forcedModel = routingDecision.selectedModel
+  const forcedProvider = routingDecision.provider
+  const secrets = collectSecretValues(byokKeys, [
+    process.env.GROQ_API_KEY,
+    process.env.GEMINI_API_KEY,
+    process.env.OPENAI_API_KEY,
+  ])
+
+  const startStream = (options: {
+    model: string
+    provider: string
+    decision: RoutingDecision
+    tools?: any[]
+  }) =>
+    aiService.streamWithTools(apiMessages, {
+      currentMessage: message,
+      tools: options.tools,
+      tool_choice: options.tools ? 'auto' : undefined,
+      temperature: 0.1,
+      max_tokens: 4096,
+      forceModel: options.model,
+      forceProvider: options.provider,
+      routingDecision: options.decision,
+      byokKeys,
+    })
+
+  let handle: Awaited<ReturnType<typeof aiService.streamWithTools>>
+  try {
+    handle = await startStream({
+      model: forcedModel,
+      provider: forcedProvider,
+      decision: routingDecision,
+      tools: isSimpleGreeting ? undefined : tools,
+    })
+  } catch (error: any) {
+    const safeErrorMessage = redactSecrets(error?.message || String(error), secrets)
+    console.error('[Chat API] AI Service Stream Error:', safeErrorMessage)
+    const errLower = safeErrorMessage.toLowerCase()
+
+    // If Groq returned "empty output" and routing was automatic, escalate to Gemini.
+    // If the user explicitly selected this model, never silently switch providers.
+    const isGroqEmptyOutputError =
+      errLower.includes('model output') ||
+      errLower.includes('cannot both be empty') ||
+      errLower.includes('empty output')
+    const canEscalateToGemini = isGroqEmptyOutputError && !routingDecision.isExplicitChoice
+
+    const retryModel = canEscalateToGemini ? 'gemini-2.5-flash' : forcedModel
+    const retryProvider = canEscalateToGemini ? 'gemini' : forcedProvider
+    const retryDecision = canEscalateToGemini
+      ? AIRouter.forceModel('gemini', 'gemini-2.5-flash')
+      : routingDecision
+
+    if (canEscalateToGemini) {
+      console.log('[Chat API] Groq returned empty output — escalating to Gemini Flash (auto-routing)')
+    } else {
+      console.log('[Chat API] Retrying stream without tools due to error')
+    }
+
+    try {
+      handle = await startStream({
+        model: retryModel,
+        provider: retryProvider,
+        decision: retryDecision,
+        tools: undefined,
+      })
+    } catch (retryError: any) {
+      const safeRetryError = redactError(retryError, secrets)
+      console.error('[Chat API] Stream retry failed:', safeRetryError)
+
+      const errMsg = safeRetryError.message || ''
+      const extractedContent = extractFailedGenerationContent(errMsg)
+      if (extractedContent) {
+        return { earlyContent: extractedContent }
+      }
+
+      throw safeRetryError
+    }
+  }
+
+  const toolCalls = handle.getToolCalls()
+  if (toolCalls.length > 0) {
+    await handle.stream.cancel().catch(() => undefined)
+    return {
+      toolCalls,
+      messageObj: { role: 'assistant', content: '', tool_calls: toolCalls },
+    }
+  }
+
+  return { stream: handle.stream }
 }

@@ -1,5 +1,5 @@
 // Chat streaming response helpers
-import { NextResponse } from 'next/server'
+import { checkCopyrightStream, hasSuppliedPassage } from './copyright'
 
 const SSE_HEADERS = {
   'Content-Type': 'text/event-stream',
@@ -33,6 +33,7 @@ export function createDirectStreamResponse(content: string, images?: any[]): Res
  */
 export function createChatStreamResponse(stream: ReadableStream, images?: any[]): Response {
   const encoder = new TextEncoder()
+  const reader = stream.getReader()
 
   const wrappedStream = new ReadableStream({
     async start(controller) {
@@ -45,27 +46,41 @@ export function createChatStreamResponse(stream: ReadableStream, images?: any[])
         controller.enqueue(encoder.encode(`[METADATA]:${JSON.stringify(imageResult)}\n`))
       }
 
-      const reader = stream.getReader()
-      if (!reader) {
-        controller.close()
-        return
-      }
-
       try {
         while (true) {
           const { done, value } = await reader.read()
           if (done) break
           controller.enqueue(value)
         }
+        controller.close()
       } catch (error) {
         controller.error(error)
-      } finally {
-        controller.close()
       }
+    },
+    cancel(reason) {
+      return reader.cancel(reason).catch(() => undefined)
     },
   })
 
   return new Response(wrappedStream, {
     headers: SSE_HEADERS,
   })
+}
+
+/**
+ * Streams model output to the client immediately. Prompts that include a long
+ * supplied passage keep the full-response copyright check (and therefore
+ * buffer) so no copied passage is emitted before validation.
+ */
+export async function createGuardedChatStreamResponse(
+  stream: ReadableStream<Uint8Array>,
+  prompt: string,
+  images?: any[]
+): Promise<Response> {
+  if (!hasSuppliedPassage(prompt)) {
+    return createChatStreamResponse(stream, images)
+  }
+
+  const safeContent = await checkCopyrightStream(stream, prompt)
+  return createDirectStreamResponse(safeContent, images)
 }

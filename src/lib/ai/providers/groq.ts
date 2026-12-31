@@ -49,7 +49,7 @@ export class GroqProvider extends BaseProvider {
     };
   }
 
-  async stream(request: ChatCompletionRequest): Promise<ReadableStream> {
+  async streamWithTools(request: ChatCompletionRequest) {
     // Clean messages to remove any properties Groq doesn't support
     const cleanedMessages = request.messages.map(({ role, content, name, tool_call_id }) => {
       const msg: any = { role, content };
@@ -68,54 +68,11 @@ export class GroqProvider extends BaseProvider {
       stream: true,
     }, true);
 
-    return this.transformStream(response);
+    return this.transformOpenAIStream(response);
   }
 
-  private transformStream(response: Response): ReadableStream {
-    const encoder = new TextEncoder();
-    const decoder = new TextDecoder();
-
-    return new ReadableStream({
-      async start(controller) {
-        const reader = response.body?.getReader();
-        if (!reader) {
-          controller.close();
-          return;
-        }
-
-        let buffer = '';
-        try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-
-            buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split('\n');
-            buffer = lines.pop() || '';
-
-            for (const line of lines) {
-              const trimmed = line.trim();
-              if (!trimmed || trimmed === 'data: [DONE]') continue;
-
-              if (trimmed.startsWith('data: ')) {
-                try {
-                  const json = JSON.parse(trimmed.slice(6));
-                  const content = json.choices[0]?.delta?.content || '';
-                  if (content) {
-                    controller.enqueue(encoder.encode(content));
-                  }
-                } catch (e) {
-                  // Ignore parse errors
-                }
-              }
-            }
-          }
-        } catch (error) {
-          controller.error(error);
-        } finally {
-          controller.close();
-        }
-      }
-    });
+  async stream(request: ChatCompletionRequest): Promise<ReadableStream> {
+    const handle = await this.streamWithTools(request);
+    return handle.stream;
   }
 }

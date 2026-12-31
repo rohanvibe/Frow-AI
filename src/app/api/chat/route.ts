@@ -11,7 +11,9 @@ import {
   CHAT_TOOLS,
   executeToolCalls,
   executeChatCompletion,
+  executeChatStream,
   createDirectStreamResponse,
+  createGuardedChatStreamResponse,
   COPYRIGHT_REFUSAL,
   isCopyrightReproductionRequest,
   shouldBlockCopyrightOutput,
@@ -181,7 +183,49 @@ export async function POST(req: Request) {
 
     console.log('[Chat API] Routing decision:', routingDecision)
 
-    // 6. Execute primary completion and evaluate tools
+    const wantsStream = Boolean(requestedStream)
+
+    // 6a. Streaming path: emit provider tokens as they arrive.
+    if (wantsStream) {
+      const streamResult = await executeChatStream({
+        apiMessages,
+        message,
+        isSimpleGreeting,
+        tools: CHAT_TOOLS,
+        routingDecision,
+        detectedImages,
+        byokKeys,
+      })
+
+      // 6b. Model output extracted from a malformed tool call
+      if (streamResult.earlyContent !== undefined) {
+        const content = shouldBlockCopyrightOutput(copyrightPrompt, streamResult.earlyContent)
+          ? COPYRIGHT_REFUSAL
+          : streamResult.earlyContent
+        return createDirectStreamResponse(content, detectedImages)
+      }
+
+      // 7. Execute structured tool calls, then stream the final answer.
+      if (streamResult.toolCalls && streamResult.toolCalls.length > 0) {
+        await executeToolCalls(streamResult.toolCalls, apiMessages, streamResult.messageObj)
+
+        const finalStream = await aiService.stream(apiMessages, {
+          temperature: 0.1,
+          forceModel: routingDecision.selectedModel,
+          forceProvider: routingDecision.provider,
+          routingDecision,
+          byokKeys,
+        })
+        return createGuardedChatStreamResponse(finalStream, copyrightPrompt, detectedImages)
+      }
+
+      if (!streamResult.stream) {
+        throw new Error('Chat stream was not created')
+      }
+      return createGuardedChatStreamResponse(streamResult.stream, copyrightPrompt, detectedImages)
+    }
+
+    // 6b. Non-streaming path: return the complete answer as JSON.
     const executionResult = await executeChatCompletion({
       apiMessages,
       message,
@@ -210,19 +254,14 @@ export async function POST(req: Request) {
         byokKeys,
       })
       const safeContent = await checkCopyrightStream(finalStream, copyrightPrompt)
-      return createDirectStreamResponse(safeContent, detectedImages)
+      return NextResponse.json({ content: safeContent, images: detectedImages })
     }
 
     if (shouldBlockCopyrightOutput(copyrightPrompt, messageObj.content || '')) {
       messageObj.content = COPYRIGHT_REFUSAL
     }
 
-    // 8. Deliver non-tool response (streamed directly or JSON)
-    if (!requestedStream) {
-      return NextResponse.json({ content: messageObj.content, images: detectedImages })
-    }
-
-    return createDirectStreamResponse(messageObj.content || '', detectedImages)
+    return NextResponse.json({ content: messageObj.content, images: detectedImages })
   } catch (error: any) {
     console.error('Chat API Error:', redactError(error, redactionSecrets))
     return NextResponse.json(

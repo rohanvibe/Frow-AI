@@ -37,11 +37,17 @@ export interface ChatCompletionResponse {
   };
 }
 
+export interface ProviderStreamHandle {
+  stream: ReadableStream;
+  getToolCalls(): any[];
+}
+
 export interface AIProvider {
   name: string;
   model: string;
   complete(request: ChatCompletionRequest): Promise<ChatCompletionResponse>;
   stream(request: ChatCompletionRequest): Promise<ReadableStream>;
+  streamWithTools?(request: ChatCompletionRequest): Promise<ProviderStreamHandle>;
 }
 
 export interface ModelConfig {

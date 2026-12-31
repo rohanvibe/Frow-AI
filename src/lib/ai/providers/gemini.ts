@@ -96,22 +96,28 @@ export class GeminiProvider extends BaseProvider {
     };
   }
 
-  async stream(request: ChatCompletionRequest): Promise<ReadableStream> {
+  async streamWithTools(request: ChatCompletionRequest) {
     // Separate system message from conversation
     const systemMsg = request.messages.find(m => m.role === 'system');
     const conversationMessages = request.messages.filter(m => m.role !== 'system');
     const geminiMessages = this.convertToGeminiFormat(conversationMessages);
+    const hasImages = conversationMessages.some(m => !!m.image);
     
     const body: any = {
       contents: geminiMessages,
       generationConfig: {
         temperature: request.temperature || 0.1,
-        maxOutputTokens: request.max_tokens,
+        maxOutputTokens: request.max_tokens || 8192,
       },
     };
 
     if (systemMsg?.content) {
       body.systemInstruction = { parts: [{ text: systemMsg.content }] };
+    }
+
+    // Gemini API does NOT support function calling when images are in the conversation
+    if (!hasImages && request.tools && request.tools.length > 0) {
+      body.tools = this.convertTools(request.tools);
     }
     
     const response = await fetch(
@@ -132,6 +138,11 @@ export class GeminiProvider extends BaseProvider {
     }
 
     return this.transformGeminiStream(response);
+  }
+
+  async stream(request: ChatCompletionRequest): Promise<ReadableStream> {
+    const handle = await this.streamWithTools(request);
+    return handle.stream;
   }
 
   private convertToGeminiFormat(messages: Message[]): any[] {
@@ -177,11 +188,42 @@ export class GeminiProvider extends BaseProvider {
     }));
   }
 
-  private transformGeminiStream(response: Response): ReadableStream {
+  private transformGeminiStream(response: Response) {
     const encoder = new TextEncoder();
     const decoder = new TextDecoder();
+    const toolCalls: any[] = [];
 
-    return new ReadableStream({
+    const processLine = (controller: ReadableStreamDefaultController<Uint8Array>, line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) return;
+      const jsonStr = trimmed.slice(5).trim();
+      if (!jsonStr || jsonStr === '[DONE]') return;
+
+      let json: any;
+      try {
+        json = JSON.parse(jsonStr);
+      } catch {
+        // Ignore malformed or partial JSON chunks
+        return;
+      }
+      const parts = json.candidates?.[0]?.content?.parts || [];
+      for (const part of parts) {
+        if (part.text) {
+          controller.enqueue(encoder.encode(part.text));
+        } else if (part.functionCall) {
+          toolCalls.push({
+            id: 'call_' + Math.random().toString(36).substring(2, 9),
+            type: 'function',
+            function: {
+              name: part.functionCall.name,
+              arguments: JSON.stringify(part.functionCall.args || {}),
+            },
+          });
+        }
+      }
+    };
+
+    const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
         const reader = response.body?.getReader();
         if (!reader) {
@@ -202,39 +244,25 @@ export class GeminiProvider extends BaseProvider {
             buffer = lines.pop() || '';
 
             for (const line of lines) {
-              const trimmed = line.trim();
-              if (trimmed.startsWith('data:')) {
-                const jsonStr = trimmed.slice(5).trim();
-                if (jsonStr === '[DONE]') continue;
-                try {
-                  const json = JSON.parse(jsonStr);
-                  const text = json.candidates?.[0]?.content?.parts?.[0]?.text || '';
-                  if (text) {
-                    controller.enqueue(encoder.encode(text));
-                  }
-                } catch (e) {
-                  // Ignore partial JSON parse errors
-                }
-              }
+              processLine(controller, line);
             }
           }
+
+          buffer += decoder.decode();
           // Process any remaining buffer
-          if (buffer.trim().startsWith('data:')) {
-            const jsonStr = buffer.trim().slice(5).trim();
-            try {
-              const json = JSON.parse(jsonStr);
-              const text = json.candidates?.[0]?.content?.parts?.[0]?.text || '';
-              if (text) {
-                controller.enqueue(encoder.encode(text));
-              }
-            } catch (e) { /* ignore */ }
+          for (const line of buffer.split('\n')) {
+            processLine(controller, line);
           }
+          controller.close();
         } catch (error) {
           controller.error(error);
-        } finally {
-          controller.close();
         }
       }
     });
+
+    return {
+      stream,
+      getToolCalls: () => toolCalls.slice(),
+    };
   }
 }

@@ -1242,3 +1242,326 @@ test('BYOK: getProvider instantiates appropriate provider with custom key', () =
 
 
 
+
+test('Provider stream: emits text deltas incrementally and accumulates tool call deltas', async () => {
+  const { GroqProvider } = require(path.join(__dirname, '../src/lib/ai/providers/groq.ts'));
+  const encoder = new TextEncoder();
+  const originalFetch = global.fetch;
+
+  try {
+    global.fetch = async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"Hel"}}]}\n\n'));
+        controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"lo"}}]}\n\n'));
+        controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+        controller.close();
+      },
+    }), { status: 200 });
+
+    const provider = new GroqProvider('gsk_test_key', 'openai/gpt-oss-120b');
+    const handle = await provider.streamWithTools({ messages: [{ role: 'user', content: 'Hi' }] });
+    const reader = handle.stream.getReader();
+    const first = await reader.read();
+    assert.strictEqual(new TextDecoder().decode(first.value), 'Hel');
+    let rest = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      rest += new TextDecoder().decode(value);
+    }
+    assert.strictEqual(rest, 'lo');
+    assert.deepStrictEqual(handle.getToolCalls(), []);
+
+    global.fetch = async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_abc","type":"function","function":{"name":"search_web","arguments":"{\\"query\\":"}}]}}]}\n\n'));
+        controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\"frow\\"}"}}]}}]}\n\n'));
+        controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+        controller.close();
+      },
+    }), { status: 200 });
+
+    const toolHandle = await provider.streamWithTools({ messages: [{ role: 'user', content: 'Search' }] });
+    const toolReader = toolHandle.stream.getReader();
+    while (!(await toolReader.read()).done) {}
+    const calls = toolHandle.getToolCalls();
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(calls[0].id, 'call_abc');
+    assert.strictEqual(calls[0].function.name, 'search_web');
+    assert.strictEqual(calls[0].function.arguments, '{"query":"frow"}');
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('AIService stream: empty primary stream falls back to the next model before emitting tokens', async () => {
+  const service = new AIService();
+  let groqCalled = false;
+  let geminiCalled = false;
+
+  service['providers'].set('openai/gpt-oss-120b', {
+    name: 'Groq',
+    model: 'openai/gpt-oss-120b',
+    streamWithTools: async () => {
+      groqCalled = true;
+      return {
+        stream: new ReadableStream({ start(controller) { controller.close(); } }),
+        getToolCalls: () => [],
+      };
+    },
+    complete: async () => { throw new Error('not used'); },
+  });
+
+  service['providers'].set('gemini-2.5-flash', {
+    name: 'Gemini',
+    model: 'gemini-2.5-flash',
+    streamWithTools: async () => {
+      geminiCalled = true;
+      const encoder = new TextEncoder();
+      return {
+        stream: new ReadableStream({
+          start(controller) {
+            controller.enqueue(encoder.encode('Fallback answer'));
+            controller.close();
+          },
+        }),
+        getToolCalls: () => [],
+      };
+    },
+    complete: async () => { throw new Error('not used'); },
+  });
+
+  const routingDecision = AIRouter.route([{ role: 'user', content: 'Hello there' }]);
+  assert.strictEqual(routingDecision.selectedModel, 'openai/gpt-oss-120b');
+
+  const handle = await service.streamWithTools(
+    [{ role: 'user', content: 'Hello there' }],
+    { routingDecision }
+  );
+  const reader = handle.stream.getReader();
+  let content = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    content += new TextDecoder().decode(value);
+  }
+  assert.strictEqual(groqCalled, true);
+  assert.strictEqual(geminiCalled, true);
+  assert.strictEqual(content, 'Fallback answer');
+});
+
+test('ChatStream: guarded streaming passes short prompts through and checks long supplied passages', async () => {
+  const { createGuardedChatStreamResponse } = require(path.join(__dirname, '../src/lib/chat/index.ts'));
+  const encoder = new TextEncoder();
+  const makeStream = (text) => new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode(text));
+      controller.close();
+    },
+  });
+  const readResponse = async (response) => {
+    const reader = response.body.getReader();
+    let output = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      output += new TextDecoder().decode(value);
+    }
+    return output;
+  };
+
+  const shortResponse = await createGuardedChatStreamResponse(makeStream('Hello!'), 'Hi there', [{ url: 'x' }]);
+  const shortOutput = await readResponse(shortResponse);
+  assert(shortOutput.includes('[METADATA]:'));
+  assert(shortOutput.includes('Hello!'));
+
+  const source = Array.from({ length: 60 }, (_, i) => `word${i}`).join(' ');
+  const copiedResponse = await createGuardedChatStreamResponse(makeStream(source), `Summarize this document: ${source}`);
+  const copiedOutput = await readResponse(copiedResponse);
+  assert(copiedOutput.includes('can’t provide a substantial reproduction'));
+});
+
+test('Fresh chat: signed-in users are not restored into their previous chat', () => {
+  const pageSource = fs.readFileSync(path.join(__dirname, '../src/app/page.tsx'), 'utf8');
+  assert.doesNotMatch(pageSource, /Frow_last_chat_/);
+  assert.match(pageSource, /const \[authChecked, setAuthChecked\] = useState\(false\)/);
+});
+
+function makeStreamTestServerMock() {
+  return {
+    exports: {
+      createClient: async () => ({
+        auth: {
+          getUser: async () => ({
+            data: { user: { id: 'user-stream-test', email: 'stream@example.com' } },
+          }),
+        },
+        from: () => ({
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({ data: null, error: null }),
+            }),
+          }),
+        }),
+      }),
+    },
+  };
+}
+
+test('Chat API: streams tokens before the provider stream finishes', async () => {
+  const serverModulePath = path.join(__dirname, '../src/utils/supabase/server.ts');
+  const aiModulePath = path.join(__dirname, '../src/lib/ai/index.ts');
+  const routePath = require.resolve(path.join(__dirname, '../src/app/api/chat/route.ts'));
+  const originalServerModule = require.cache[serverModulePath];
+  require.cache[serverModulePath] = makeStreamTestServerMock();
+  const aiModule = require(aiModulePath);
+  const originalStreamWithTools = aiModule.aiService.streamWithTools;
+  const originalStream = aiModule.aiService.stream;
+  const originalComplete = aiModule.aiService.complete;
+  const encoder = new TextEncoder();
+  let streamController;
+  let closed = false;
+
+  aiModule.aiService.streamWithTools = async () => ({
+    stream: new ReadableStream({
+      start(controller) {
+        streamController = controller;
+        controller.enqueue(encoder.encode('First'));
+      },
+    }),
+    getToolCalls: () => [],
+  });
+
+  delete require.cache[routePath];
+  try {
+    const { POST } = require(routePath);
+    const response = await POST(new Request('http://localhost/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'Hello' }),
+    }));
+    assert.strictEqual(response.status, 200);
+    assert.strictEqual(response.headers.get('Content-Type'), 'text/event-stream');
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    const first = await reader.read();
+    assert.strictEqual(first.done, false);
+    assert.strictEqual(decoder.decode(first.value), 'First');
+    assert.strictEqual(closed, false, 'response must be readable before provider finishes');
+
+    streamController.enqueue(encoder.encode(' second'));
+    streamController.close();
+    closed = true;
+    let rest = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      rest += decoder.decode(value);
+    }
+    assert.strictEqual(rest, ' second');
+  } finally {
+    aiModule.aiService.streamWithTools = originalStreamWithTools;
+    aiModule.aiService.stream = originalStream;
+    aiModule.aiService.complete = originalComplete;
+    delete require.cache[routePath];
+    if (originalServerModule) require.cache[serverModulePath] = originalServerModule;
+    else delete require.cache[serverModulePath];
+  }
+});
+
+test('Chat API: executes streamed tool calls server-side then streams the final answer', async () => {
+  const serverModulePath = path.join(__dirname, '../src/utils/supabase/server.ts');
+  const aiModulePath = path.join(__dirname, '../src/lib/ai/index.ts');
+  const routePath = require.resolve(path.join(__dirname, '../src/app/api/chat/route.ts'));
+  const originalServerModule = require.cache[serverModulePath];
+  require.cache[serverModulePath] = makeStreamTestServerMock();
+  const aiModule = require(aiModulePath);
+  const originalStreamWithTools = aiModule.aiService.streamWithTools;
+  const originalStream = aiModule.aiService.stream;
+  const originalComplete = aiModule.aiService.complete;
+  const encoder = new TextEncoder();
+  let finalMessages = null;
+
+  aiModule.aiService.streamWithTools = async () => ({
+    stream: new ReadableStream({ start(controller) { controller.close(); } }),
+    getToolCalls: () => [{
+      id: 'call_1',
+      type: 'function',
+      function: { name: 'unsupported_tool', arguments: '{}' },
+    }],
+  });
+  aiModule.aiService.stream = async (messages) => {
+    finalMessages = messages;
+    return new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode('Final answer'));
+        controller.close();
+      },
+    });
+  };
+
+  delete require.cache[routePath];
+  try {
+    const { POST } = require(routePath);
+    const response = await POST(new Request('http://localhost/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'Look up the latest news' }),
+    }));
+    assert.strictEqual(response.status, 200);
+    const output = await response.text();
+    assert(output.includes('Final answer'));
+    assert(Array.isArray(finalMessages));
+    const toolMessage = finalMessages.find((m) => m.role === 'tool');
+    assert(toolMessage, 'tool result must be appended before the final stream');
+    assert.strictEqual(toolMessage.tool_call_id, 'call_1');
+    assert(toolMessage.content.includes('not recognized'));
+  } finally {
+    aiModule.aiService.streamWithTools = originalStreamWithTools;
+    aiModule.aiService.stream = originalStream;
+    aiModule.aiService.complete = originalComplete;
+    delete require.cache[routePath];
+    if (originalServerModule) require.cache[serverModulePath] = originalServerModule;
+    else delete require.cache[serverModulePath];
+  }
+});
+
+test('Chat API: explicit non-stream requests still return JSON', async () => {
+  const serverModulePath = path.join(__dirname, '../src/utils/supabase/server.ts');
+  const aiModulePath = path.join(__dirname, '../src/lib/ai/index.ts');
+  const routePath = require.resolve(path.join(__dirname, '../src/app/api/chat/route.ts'));
+  const originalServerModule = require.cache[serverModulePath];
+  require.cache[serverModulePath] = makeStreamTestServerMock();
+  const aiModule = require(aiModulePath);
+  const originalStreamWithTools = aiModule.aiService.streamWithTools;
+  const originalStream = aiModule.aiService.stream;
+  const originalComplete = aiModule.aiService.complete;
+
+  aiModule.aiService.complete = async () => ({
+    content: 'Complete response',
+    model: 'test-model',
+  });
+
+  delete require.cache[routePath];
+  try {
+    const { POST } = require(routePath);
+    const response = await POST(new Request('http://localhost/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'Hello', stream: false }),
+    }));
+    assert.strictEqual(response.status, 200);
+    assert.match(response.headers.get('Content-Type') || '', /application\/json/);
+    const payload = await response.json();
+    assert.strictEqual(payload.content, 'Complete response');
+    assert.deepStrictEqual(payload.images, []);
+  } finally {
+    aiModule.aiService.streamWithTools = originalStreamWithTools;
+    aiModule.aiService.stream = originalStream;
+    aiModule.aiService.complete = originalComplete;
+    delete require.cache[routePath];
+    if (originalServerModule) require.cache[serverModulePath] = originalServerModule;
+    else delete require.cache[serverModulePath];
+  }
+});

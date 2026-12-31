@@ -1177,6 +1177,7 @@ export default function ChatPage() {
   const [isNavOpen, setIsNavOpen] = useState(true)
   const [user, setUser] = useState<any>(null)
   const [isGuest, setIsGuest] = useState(false)
+  const [authChecked, setAuthChecked] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [showPrompts, setShowPrompts] = useState(false)
   const [prompts, setPrompts] = useState<Prompt[]>([])
@@ -1669,36 +1670,36 @@ export default function ChatPage() {
   // Load persistence
   useEffect(() => {
     const checkUser = async () => {
-      const { data: { user } } = await supabase.auth.getUser()
-      if (!user) {
-        setIsGuest(true)
-      } else {
-        setIsGuest(false)
-        setUser(user)
-        fetchChats(user.id)
-        fetchPrompts(user.id)
-        fetchProfile(user.id)
-        
-        // Restore last chat
-        const lastChat = localStorage.getItem(`Frow_last_chat_${user.id}`)
-        if (lastChat) setCurrentChatId(lastChat)
+      try {
+        const { data: { user } } = await supabase.auth.getUser()
+        if (!user) {
+          setIsGuest(true)
+        } else {
+          setIsGuest(false)
+          setUser(user)
+          fetchChats(user.id)
+          fetchPrompts(user.id)
+          fetchProfile(user.id)
 
-        // Track return visit or google login completion
-        const sessionKey = `Frow_session_${new Date().toISOString().split('T')[0]}`
-        const sessionTracked = sessionStorage.getItem(sessionKey)
-        
-        if (!sessionTracked) {
-          trackEvent('return_visit', { userId: user.id })
-          sessionStorage.setItem(sessionKey, 'true')
-        }
+          // Track return visit or google login completion
+          const sessionKey = `Frow_session_${new Date().toISOString().split('T')[0]}`
+          const sessionTracked = sessionStorage.getItem(sessionKey)
 
-        if (localStorage.getItem('google_login_pending')) {
-          trackEvent('google_login_completed', { userId: user.id })
-          localStorage.removeItem('google_login_pending')
+          if (!sessionTracked) {
+            trackEvent('return_visit', { userId: user.id })
+            sessionStorage.setItem(sessionKey, 'true')
+          }
+
+          if (localStorage.getItem('google_login_pending')) {
+            trackEvent('google_login_completed', { userId: user.id })
+            localStorage.removeItem('google_login_pending')
+          }
         }
-      }
-      if (typeof window !== 'undefined') {
-        setHasDiscoveredSidebar(!!localStorage.getItem('Frow_sidebar_discovered'))
+        if (typeof window !== 'undefined') {
+          setHasDiscoveredSidebar(!!localStorage.getItem('Frow_sidebar_discovered'))
+        }
+      } finally {
+        setAuthChecked(true)
       }
     }
     checkUser()
@@ -1738,7 +1739,6 @@ export default function ChatPage() {
 
   useEffect(() => {
     if (currentChatId && user && !isDemo) {
-      localStorage.setItem(`Frow_last_chat_${user.id}`, currentChatId)
       if (!skipFetchRef.current) {
         fetchMessages(currentChatId)
       }
@@ -2107,7 +2107,6 @@ export default function ChatPage() {
       setChats(chats.filter(c => c.id !== id))
       if (currentChatId === id) {
           setCurrentChatId(null)
-          localStorage.removeItem(`Frow_last_chat_${user?.id}`)
       }
       toast("Chat deleted", "success")
     }
@@ -2343,6 +2342,7 @@ export default function ChatPage() {
       : Promise.resolve({ error: null, data: null }) as any
 
     let finalContent = ''
+    let accumulatedContent = ''
     try {
       const res = await fetch('/api/chat', {
         method: 'POST',
@@ -2365,7 +2365,6 @@ export default function ChatPage() {
         if (!res.body) return
         const reader = res.body.getReader()
         const decoder = new TextDecoder()
-        let accumulatedContent = ''
         let detectedImages: any[] = []
 
         // RAF-batched stream updates: accumulate chunks locally, push to React
@@ -2379,36 +2378,59 @@ export default function ChatPage() {
           rafId = null
         }
 
+        // The server may prepend a [METADATA]: line for generated images.
+        // Buffer only until we know whether the response starts with that line.
+        const METADATA_PREFIX = '[METADATA]:'
+        let initialBuffer = ''
+        let metadataChecked = false
+        const consumeChunk = (chunk: string) => {
+          if (!chunk) return
+          if (metadataChecked) {
+            accumulatedContent += chunk
+            return
+          }
+
+          initialBuffer += chunk
+          if (initialBuffer.startsWith(METADATA_PREFIX)) {
+            const newlineIndex = initialBuffer.indexOf('\n')
+            if (newlineIndex === -1) return
+            const metadataLine = initialBuffer.slice(0, newlineIndex)
+            try {
+              const metadata = JSON.parse(metadataLine.slice(METADATA_PREFIX.length))
+              if (metadata.type === 'image_result') {
+                detectedImages = metadata.images
+              }
+            } catch (e) {
+              console.error('Metadata parsing failed:', e)
+            }
+            accumulatedContent += initialBuffer.slice(newlineIndex + 1)
+            initialBuffer = ''
+            metadataChecked = true
+          } else if (METADATA_PREFIX.startsWith(initialBuffer)) {
+            // Still could be the start of a metadata prefix; wait for more data.
+            return
+          } else {
+            accumulatedContent += initialBuffer
+            initialBuffer = ''
+            metadataChecked = true
+          }
+        }
+
         while (true) {
           const { done, value } = await reader.read()
           if (done) {
+            const tail = decoder.decode()
+            if (tail) consumeChunk(tail)
+            if (!metadataChecked && initialBuffer && !initialBuffer.startsWith(METADATA_PREFIX)) {
+              accumulatedContent += initialBuffer
+            }
             // Cancel any pending RAF and do a final synchronous flush
             if (rafId !== null) cancelAnimationFrame(rafId)
             flushToReact()
             break
           }
-          const chunk = decoder.decode(value)
-          
-          // PHASE 6: Parse structured metadata from the start of the stream
-          if (chunk.includes('[METADATA]:')) {
-            const lines = chunk.split('\n')
-            const metadataLine = lines.find(l => l.startsWith('[METADATA]:'))
-            if (metadataLine) {
-              try {
-                const metadata = JSON.parse(metadataLine.replace('[METADATA]:', ''))
-                if (metadata.type === 'image_result') {
-                  detectedImages = metadata.images
-                }
-              } catch (e) {
-                console.error('Metadata parsing failed:', e)
-              }
-            }
-            // Filter out the metadata line from the displayed content
-            const cleanChunk = lines.filter(l => !l.startsWith('[METADATA]:')).join('\n')
-            accumulatedContent += cleanChunk
-          } else {
-            accumulatedContent += chunk
-          }
+          const chunk = decoder.decode(value, { stream: true })
+          consumeChunk(chunk)
 
           // Schedule a batched UI update if one isn't already pending
           if (rafId === null) {
@@ -2566,7 +2588,13 @@ export default function ChatPage() {
             errorText = `Rate limit reached. Please wait for ${waitTime} or bring your own key in Settings.`;
         }
         
-        setMessages(prev => prev.map(m => m.id === assistantMsgId ? { ...m, content: errorText } : m))
+        if (accumulatedContent.trim()) {
+            setMessages(prev => prev.map(m => m.id === assistantMsgId
+              ? { ...m, content: `${accumulatedContent}\n\n---\n**Response interrupted:** ${simpleReason}` }
+              : m))
+        } else {
+            setMessages(prev => prev.map(m => m.id === assistantMsgId ? { ...m, content: errorText } : m))
+        }
       }
     } finally {
       setLoading(false)
@@ -2802,7 +2830,15 @@ export default function ChatPage() {
     </div>
   )
 
-  if (showLanding) {
+  if (!authChecked) {
+    return (
+      <div className="flex h-dvh w-screen items-center justify-center bg-(--background)">
+        <img src="/Frow.svg" alt="Frow" className="w-10 h-10 animate-pulse" />
+      </div>
+    )
+  }
+
+  if (showLanding && !user) {
     return <LandingPage onEnter={() => { setShowLanding(false); trackEvent('chat_started'); }} onTryDemo={enterDemo} mouseX={mouseX} mouseY={mouseY} />
   }
 

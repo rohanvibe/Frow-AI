@@ -19,6 +19,11 @@ import {
 
 export type { BYOKKeys } from './keys';
 
+export interface ChatStreamHandle {
+  stream: ReadableStream<Uint8Array>;
+  getToolCalls: () => any[];
+}
+
 export class AIService {
   private providers: Map<string, any> = new Map();
   private fallbackChain: string[] = FALLBACK_CHAIN as string[];
@@ -191,6 +196,28 @@ export class AIService {
       byokKeys?: BYOKKeys;
     } = {}
   ): Promise<ReadableStream> {
+    const handle = await this.streamWithTools(messages, options);
+    return handle.stream;
+  }
+
+  /**
+   * Execute streaming chat completion and expose any structured tool calls
+   * accumulated by the provider before the stream closed.
+   */
+  public async streamWithTools(
+    messages: any[],
+    options: {
+      currentMessage?: string;
+      tools?: any[];
+      tool_choice?: any;
+      temperature?: number;
+      max_tokens?: number;
+      forceModel?: string;
+      forceProvider?: string;
+      routingDecision?: RoutingDecision;
+      byokKeys?: BYOKKeys;
+    } = {}
+  ): Promise<ChatStreamHandle> {
     const {
       currentMessage,
       tools,
@@ -314,7 +341,7 @@ export class AIService {
     routingDecision: RoutingDecision,
     attemptedModels: string[] = [],
     byokKeys?: BYOKKeys
-  ): Promise<ReadableStream> {
+  ): Promise<ChatStreamHandle> {
     const currentAttempted = [...attemptedModels, model];
     const provider = this.getProvider(model, byokKeys);
 
@@ -336,7 +363,7 @@ export class AIService {
     }
 
     // Pre-token failure handler shared by stream start and first-chunk read.
-    const handlePreTokenFailure = (error: unknown): Promise<ReadableStream> => {
+    const handlePreTokenFailure = (error: unknown): Promise<ChatStreamHandle> => {
       const safeErrorMessage = this.redactErrorText(error, byokKeys);
       console.error(`[AIService] Error with ${model}:`, safeErrorMessage);
 
@@ -357,10 +384,17 @@ export class AIService {
       throw new Error(`All providers failed. Last error: ${safeErrorMessage}`);
     };
 
-    let stream: ReadableStream<Uint8Array>;
+    let providerStream: ReadableStream<Uint8Array>;
+    let getToolCalls: () => any[] = () => [];
     try {
       console.log(`[AIService] Attempting stream with ${model} (attempt ${currentAttempted.length})`);
-      stream = (await provider.stream(request)) as ReadableStream<Uint8Array>;
+      if (typeof provider.streamWithTools === 'function') {
+        const handle = await provider.streamWithTools(request);
+        providerStream = handle.stream as ReadableStream<Uint8Array>;
+        getToolCalls = handle.getToolCalls;
+      } else {
+        providerStream = (await provider.stream(request)) as ReadableStream<Uint8Array>;
+      }
       console.log(`[AIService] Stream started with ${model}`);
     } catch (error: any) {
       // Fetch rejection or non-2xx response: no tokens were emitted, fallback is safe.
@@ -370,7 +404,7 @@ export class AIService {
     // Prefetch the first chunk so a failure that happens before any token is still
     // recoverable. Once content has been committed we never switch providers, because
     // mixing two partial responses would corrupt the output.
-    const reader = stream.getReader();
+    const reader = providerStream.getReader();
     let firstChunk: ReadableStreamReadResult<Uint8Array>;
     try {
       firstChunk = await reader.read();
@@ -380,7 +414,17 @@ export class AIService {
       return handlePreTokenFailure(error);
     }
 
-    return this.createRedactedStream(reader, firstChunk, model, byokKeys);
+    // An empty stream with no tool calls is treated as a pre-token failure so the
+    // caller can fall back or retry instead of returning an empty answer.
+    if (firstChunk.done && getToolCalls().length === 0) {
+      await reader.cancel().catch(() => undefined);
+      return handlePreTokenFailure(new Error(`${provider.name} returned an empty output`));
+    }
+
+    return {
+      stream: this.createRedactedStream(reader, firstChunk, model, byokKeys),
+      getToolCalls,
+    };
   }
 
   /**

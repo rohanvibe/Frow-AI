@@ -40,6 +40,11 @@ function normalizeForMatch(value: string): string[] {
     .filter(Boolean)
 }
 
+/** Whether the prompt contains enough supplied text for the verbatim-copy check to apply. */
+export function hasSuppliedPassage(prompt: string): boolean {
+  return normalizeForMatch(prompt).length >= 30
+}
+
 /** Detects substantial verbatim copying from text the user supplied. */
 export function reproducesSuppliedText(prompt: string, output: string): boolean {
   const source = normalizeForMatch(prompt)
