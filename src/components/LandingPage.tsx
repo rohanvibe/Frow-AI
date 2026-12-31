@@ -3,16 +3,22 @@
 import React, { useState } from 'react'
 import { motion, useScroll, useTransform, useMotionValueEvent } from 'framer-motion'
 import {
+  Activity,
   ArrowRight,
   ArrowUpRight,
+  Bookmark,
   Boxes,
   Brain,
   Calculator,
+  Camera,
   Check,
   CheckCircle2,
   ChevronDown,
   Code2,
+  Command,
+  Copy,
   Database,
+  Edit2,
   Globe,
   GraduationCap,
   History,
@@ -20,16 +26,25 @@ import {
   KeyRound,
   Layers,
   Lightbulb,
+  List,
   Lock,
+  Map,
+  Menu,
   MessagesSquare,
   Mic,
+  Monitor,
+  Moon,
   Network,
   PanelLeft,
   PenLine,
+  Plus,
+  RefreshCw,
   Search,
+  Settings,
   Share2,
   Sparkles,
   Star,
+  Sun,
   Terminal,
   Zap,
 } from 'lucide-react'
@@ -214,124 +229,338 @@ const FAQS = [
   },
 ]
 
+const PREVIEW_THREADS = [
+  { title: 'Lunar Base Infrastructure', active: true },
+  { title: 'Explain transformers simply' },
+  { title: 'Optimize a slow SQL query' },
+  { title: 'Kyoto in April: 5-day plan' },
+]
+
+const PREVIEW_MEMORIES = [
+  'Lunar energy research',
+  'Prefers concise answers',
+  'Next.js + Supabase',
+  'Orbital mechanics',
+]
+
+const PREVIEW_FLOW = [
+  { n: 1, label: 'Plan a solar-powered lunar base...', active: true },
+  { n: 2, label: 'Size the 14-day night battery' },
+  { n: 3, label: 'Run the load calculation in Python' },
+  { n: 4, label: 'Compare fuel cells vs. Li-ion' },
+]
+
 function ChatPreview() {
   return (
     <motion.div
       initial={{ opacity: 0, y: 40 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: 1.1, duration: 0.9, type: 'spring', damping: 26 }}
-      className="relative mx-auto mt-16 md:mt-24 w-full max-w-5xl px-1"
+      className="relative mx-auto mt-16 md:mt-24 w-full max-w-6xl px-1"
     >
       <div className="absolute -inset-x-10 -top-10 bottom-0 bg-purple-500/10 blur-[100px] rounded-full pointer-events-none" />
       <div className="relative rounded-[32px] bg-linear-to-b from-white/15 via-white/5 to-transparent p-px shadow-[0_30px_120px_-30px_rgba(168,85,247,0.45)]">
         <div className="rounded-[31px] bg-[#0b0b0f]/95 backdrop-blur-2xl overflow-hidden border border-white/5 text-left">
-          {/* Window bar */}
-          <div className="flex items-center justify-between px-6 py-4 border-b border-white/5">
-            <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-white/15" />
-              <span className="w-2.5 h-2.5 rounded-full bg-white/15" />
-              <span className="w-2.5 h-2.5 rounded-full bg-white/15" />
-            </div>
-            <div className="flex items-center gap-2 text-[11px] font-semibold text-white/40">
-              <Sparkles className="w-3.5 h-3.5 text-purple-400" />
-              Frow · New chat
-            </div>
-            <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-[10px] font-bold uppercase tracking-widest text-white/50">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-              Auto
-            </div>
-          </div>
+          <div className="grid grid-cols-1 md:grid-cols-[190px_minmax(0,1fr)] lg:grid-cols-[190px_minmax(0,1fr)_190px]">
 
-          <div className="grid md:grid-cols-[210px_1fr]">
-            {/* Sidebar mock */}
-            <aside className="hidden md:flex flex-col gap-4 p-5 border-r border-white/5 bg-white/[0.015]">
-              <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.18em] text-white/30">
-                <PanelLeft className="w-3.5 h-3.5" />
-                Threads
+            {/* Left navigation */}
+            <aside className="hidden md:flex flex-col border-r border-white/8 bg-white/[0.015]">
+              <div className="flex items-center justify-between px-4 pt-5 pb-4">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-[10px] bg-purple-500 flex items-center justify-center shadow-lg shadow-purple-500/25">
+                    <Globe className="w-4 h-4 text-white" />
+                  </div>
+                  <span className="text-[15px] font-bold tracking-tight text-white">Frow</span>
+                </div>
+                <PanelLeft className="w-4 h-4 text-white/20" />
               </div>
-              <div className="space-y-1.5">
-                {[
-                  { title: 'Lunar base power budget', active: true },
-                  { title: 'Explain transformers simply' },
-                  { title: 'Optimize SQL query' },
-                  { title: 'Trip plan: Kyoto in April' },
-                ].map((item) => (
+
+              <div className="px-4 space-y-2.5">
+                <div className="flex items-center justify-center gap-1.5 w-full py-2.5 rounded-xl bg-white text-black text-[12px] font-bold tracking-tight shadow-lg shadow-black/30">
+                  <Plus className="w-3.5 h-3.5" />
+                  New Session
+                </div>
+                <div className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-white/[0.03] border border-white/8">
+                  <Search className="w-3.5 h-3.5 text-white/25" />
+                  <span className="text-[11px] font-medium text-white/30">Search thoughts...</span>
+                </div>
+              </div>
+
+              <div className="flex-1 px-3 py-4 space-y-1.5">
+                {PREVIEW_THREADS.map((thread) => (
                   <div
-                    key={item.title}
-                    className={`flex items-center gap-2 px-3 py-2 rounded-xl text-[12px] font-medium ${
-                      item.active
-                        ? 'bg-purple-500/15 text-white border border-purple-500/20'
-                        : 'text-white/45 hover:text-white/70'
+                    key={thread.title}
+                    className={`relative flex items-center gap-2 px-3 py-2.5 rounded-xl text-[11.5px] font-semibold overflow-hidden ${
+                      thread.active
+                        ? 'bg-purple-500/10 text-purple-200 border border-purple-500/15'
+                        : 'text-white/40 border border-transparent'
                     }`}
                   >
-                    <MessageSquareIcon className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{item.title}</span>
+                    {thread.active && (
+                      <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 rounded-r-full bg-purple-400" />
+                    )}
+                    <MessagesSquare className={`w-3.5 h-3.5 shrink-0 ${thread.active ? 'text-purple-300' : 'text-white/25'}`} />
+                    <span className="truncate">{thread.title}</span>
                   </div>
                 ))}
-              </div>
-              <div className="mt-4 pt-4 border-t border-white/5 space-y-2.5">
-                <div className="flex items-center gap-2 text-[11px] text-white/35">
-                  <Brain className="w-3.5 h-3.5 text-fuchsia-400" />
-                  Memory · 12 facts
+                <div className="flex items-center justify-between px-3 pt-3 mt-2 border-t border-white/5 text-[10px] font-bold uppercase tracking-widest text-white/25">
+                  <span>Archived (2)</span>
+                  <ChevronDown className="w-3 h-3" />
                 </div>
-                <div className="flex items-center gap-2 text-[11px] text-white/35">
-                  <KeyRound className="w-3.5 h-3.5 text-emerald-400" />
-                  Keys encrypted
+              </div>
+
+              <div className="p-3 border-t border-white/8 space-y-2">
+                <div className="flex items-center gap-2.5 p-2.5 rounded-xl bg-white/[0.03] border border-white/8">
+                  <div className="w-8 h-8 rounded-lg bg-purple-500 flex items-center justify-center text-[10px] font-bold text-white shrink-0">
+                    G
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[8px] font-bold uppercase tracking-widest text-white/30">Account</div>
+                    <div className="text-[10.5px] font-semibold text-white/70 truncate">guest@frow.ai</div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 px-2.5 py-2 rounded-lg text-[11px] font-semibold text-white/45">
+                  <Command className="w-3.5 h-3.5 text-purple-400" />
+                  Saved Prompts
+                  <span className="ml-auto text-[8px] font-mono text-white/25">⌘K</span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <div className="flex items-center gap-1.5 px-2 py-2 rounded-lg bg-white/[0.02] border border-white/5 text-[10px] font-semibold text-white/45">
+                    <Bookmark className="w-3.5 h-3.5 text-purple-400" />
+                    Saved
+                  </div>
+                  <div className="flex items-center gap-1.5 px-2 py-2 rounded-lg bg-white/[0.02] border border-white/5 text-[10px] font-semibold text-white/45">
+                    <Settings className="w-3.5 h-3.5 text-purple-400" />
+                    Settings
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1 p-1 rounded-xl bg-white/[0.03] border border-white/5">
+                  <div className="flex-1 flex items-center justify-center gap-1 py-1.5 rounded-lg text-[8px] font-bold uppercase tracking-wider text-white/30">
+                    <Sun className="w-2.5 h-2.5" />Light
+                  </div>
+                  <div className="flex-1 flex items-center justify-center gap-1 py-1.5 rounded-lg text-[8px] font-bold uppercase tracking-wider text-white/30">
+                    <Moon className="w-2.5 h-2.5" />Dark
+                  </div>
+                  <div className="flex-1 flex items-center justify-center gap-1 py-1.5 rounded-lg bg-white text-black text-[8px] font-bold uppercase tracking-wider shadow-sm">
+                    <Monitor className="w-2.5 h-2.5" />Auto
+                  </div>
                 </div>
               </div>
             </aside>
 
-            {/* Chat mock */}
-            <div className="p-5 sm:p-8 space-y-5">
-              <div className="flex justify-end">
-                <div className="max-w-[85%] rounded-2xl rounded-br-md bg-white/8 border border-white/10 px-4 py-3 text-[13px] sm:text-sm text-white/85">
-                  Plan a solar-powered lunar base. How much battery capacity do I need to survive the 14-day night?
+            {/* Main chat workspace */}
+            <div className="relative flex flex-col min-w-0 bg-black/20">
+              <div className="flex items-center justify-between px-5 pt-5">
+                <Menu className="w-5 h-5 text-white/40" />
+                <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white text-black text-[10.5px] font-bold shadow-lg shadow-black/30">
+                    <Share2 className="w-3 h-3" />
+                    Share Chat
+                  </div>
+                  <div className="w-8 h-8 rounded-full bg-purple-500 text-white flex items-center justify-center shadow-lg shadow-purple-500/25">
+                    <History className="w-3.5 h-3.5" />
+                  </div>
                 </div>
               </div>
 
-              <div className="flex gap-3">
-                <div className="w-7 h-7 rounded-lg bg-purple-500/15 border border-purple-500/25 flex items-center justify-center shrink-0">
-                  <Sparkles className="w-3.5 h-3.5 text-purple-400" />
-                </div>
-                <div className="flex-1 space-y-4 min-w-0">
-                  <p className="text-[13px] sm:text-sm text-white/85 leading-relaxed">
-                    Let’s model the load first, then size the battery for the full lunar night.
-                    <span className="inline-block w-1.5 h-4 ml-1 align-middle bg-purple-400 animate-pulse rounded-sm" />
-                  </p>
-
-                  {/* Tool call mock */}
-                  <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/[0.04] overflow-hidden">
-                    <div className="flex items-center justify-between px-4 py-2.5 border-b border-emerald-500/15">
-                      <div className="flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.18em] text-emerald-400">
-                        <Terminal className="w-3.5 h-3.5" />
-                        Python Sandbox
+              <div className="flex-1 px-4 sm:px-6 py-5 space-y-3.5">
+                {/* User message */}
+                <div className="flex gap-3">
+                  <div className="w-8 h-8 rounded-lg bg-white/[0.04] border border-white/8 flex items-center justify-center shrink-0">
+                    <Plus className="w-4 h-4 rotate-45 text-white/35" />
+                  </div>
+                  <div className="flex-1 min-w-0 rounded-xl bg-white/[0.03] border border-white/8 p-4 shadow-xl">
+                    <div className="flex items-center justify-between mb-2.5">
+                      <span className="text-[11px] font-semibold text-white/35">You</span>
+                      <div className="flex items-center gap-2 text-white/20">
+                        <Edit2 className="w-3 h-3" />
+                        <Copy className="w-3 h-3" />
+                        <Camera className="w-3 h-3" />
                       </div>
-                      <span className="text-[10px] font-semibold text-white/35">worker ready</span>
                     </div>
-                    <pre className="px-4 py-3 text-[11px] sm:text-xs leading-relaxed text-white/60 overflow-x-auto custom-scrollbar">
-                      <code>{`load_kw = 18
+                    <p className="text-[12.5px] text-white/80 leading-relaxed">
+                      Plan a solar-powered lunar base. How much battery capacity do I need to survive the 14-day night?
+                    </p>
+                  </div>
+                </div>
+
+                {/* Assistant message */}
+                <div className="flex gap-3">
+                  <div
+                    role="img"
+                    aria-label="Frow"
+                    className="w-8 h-8 rounded-xl border border-white/10 bg-white/[0.04] bg-contain bg-center bg-no-repeat shrink-0"
+                    style={{ backgroundImage: "url('/Frow.svg')" }}
+                  />
+                  <div className="flex-1 min-w-0 rounded-xl bg-white/[0.03] border border-purple-500/15 ring-1 ring-purple-500/10 p-4 shadow-xl">
+                    <div className="flex items-center justify-between mb-2.5">
+                      <span className="text-[11px] font-semibold text-white/35">Assistant</span>
+                      <div className="flex items-center gap-2 text-white/20">
+                        <Copy className="w-3 h-3" />
+                        <Camera className="w-3 h-3" />
+                        <RefreshCw className="w-3 h-3" />
+                      </div>
+                    </div>
+
+                    <p className="text-[12.5px] text-white/80 leading-relaxed">
+                      Let’s model the load first, then size the battery for the full lunar night.
+                      <span className="inline-block w-1.5 h-3.5 ml-1 align-middle bg-purple-400 animate-pulse rounded-sm" />
+                    </p>
+
+                    {/* Python source */}
+                    <div className="my-3 rounded-xl overflow-hidden border border-white/10 bg-[#09090b]">
+                      <div className="flex items-center justify-between px-3 py-2 bg-white/[0.04] border-b border-white/5">
+                        <span className="text-[9px] font-black uppercase tracking-widest text-white/40">Python Source</span>
+                        <span className="flex items-center gap-1.5 text-white/30">
+                          <Copy className="w-2.5 h-2.5" />
+                          <span className="text-[8px] font-black uppercase tracking-widest">Copy</span>
+                        </span>
+                      </div>
+                      <pre className="p-3 text-[10.5px] leading-relaxed text-white/60 font-mono overflow-x-auto custom-scrollbar">
+                        <code>{`load_kw = 18
 night_hours = 14 * 24
 usable_depth = 0.85
 battery_kwh = load_kw * night_hours / usable_depth`}</code>
-                    </pre>
-                    <div className="mx-4 mb-3 rounded-xl bg-black/40 border border-white/5 px-3 py-2 text-[11px] sm:text-xs font-mono text-emerald-300">
-                      Required battery: <span className="font-bold">594.7 kWh</span>
+                      </pre>
                     </div>
-                  </div>
 
-                  <div className="rounded-2xl border border-white/8 bg-white/[0.025] px-4 py-3">
-                    <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.16em] text-white/35 mb-2">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-purple-400" />
-                      Answer
+                    {/* Python sandbox */}
+                    <div className="rounded-xl border border-white/8 bg-white/[0.02] overflow-hidden">
+                      <div className="flex items-center justify-between px-3 py-2 bg-white/[0.03] border-b border-white/5">
+                        <div className="flex items-center gap-2">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                          <span className="text-[9px] font-black uppercase tracking-widest text-white/40">Python 3.11 Sandbox</span>
+                        </div>
+                        <span className="px-2.5 py-1 rounded-full bg-white text-black text-[8px] font-black uppercase tracking-wider">Execute Code</span>
+                      </div>
+                      <div className="p-3">
+                        <div className="flex items-center gap-1.5 text-[8px] font-black uppercase tracking-widest text-purple-300 mb-1.5">
+                          <CheckCircle2 className="w-2.5 h-2.5" />
+                          Console Output
+                        </div>
+                        <pre className="text-[10.5px] leading-relaxed font-mono text-emerald-300/90 whitespace-pre-wrap">
+                          {`Required battery: 594.7 kWh\nNight duration: 336 h · Usable DoD: 85%`}
+                        </pre>
+                      </div>
                     </div>
-                    <p className="text-[12px] sm:text-[13px] text-white/60 leading-relaxed">
-                      A ~600 kWh battery bank covers the 14-day night with an 85% usable depth of discharge.
-                      Next we can compare lithium-ion vs. regenerative fuel cells.
+
+                    <p className="mt-3 text-[12px] text-white/60 leading-relaxed">
+                      A <span className="font-bold text-white/85">~600 kWh</span> battery bank covers the 14-day night with 85% usable depth of discharge.
                     </p>
                   </div>
                 </div>
               </div>
+
+              {/* Conversation minimap */}
+              <div className="hidden lg:flex absolute right-2 top-1/2 -translate-y-1/2 flex-col items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-purple-400 shadow-[0_0_8px_rgba(168,85,247,0.6)]" />
+                <span className="w-2 h-2 rounded-full bg-white/15" />
+                <span className="w-2 h-2 rounded-full bg-white/15" />
+              </div>
+
+              {/* Composer */}
+              <div className="px-4 sm:px-6 pb-4 pt-2">
+                <div className="flex items-center gap-2 rounded-2xl bg-white/[0.025] border border-white/10 px-3 py-2.5 shadow-xl">
+                  <div className="w-8 h-8 rounded-full flex items-center justify-center text-white/45 shrink-0">
+                    <Plus className="w-4 h-4" />
+                  </div>
+                  <span className="flex-1 text-[12px] font-medium text-white/30 truncate">
+                    Ask anything, run Python, or draw a diagram...
+                  </span>
+                  <div className="w-8 h-8 rounded-full bg-purple-500 text-white flex items-center justify-center shrink-0 shadow-lg shadow-purple-500/25">
+                    <Mic className="w-3.5 h-3.5" />
+                  </div>
+                </div>
+
+                <div className="mt-3 flex items-center gap-2 w-fit px-3 py-1.5 rounded-full bg-white/[0.03] border border-white/10">
+                  <div className="w-5 h-5 rounded-full bg-purple-500/15 flex items-center justify-center">
+                    <Sparkles className="w-3 h-3 text-purple-400" />
+                  </div>
+                  <span className="text-[10.5px] font-bold text-white/75 tracking-tight">Auto (Smart Routing)</span>
+                  <ChevronDown className="w-3.5 h-3.5 text-white/30" />
+                </div>
+
+                <div className="mt-3 hidden sm:flex items-center justify-between px-1 text-[8px] font-bold uppercase tracking-[0.25em] text-white/20">
+                  <span>Auto · Optimized Inference</span>
+                  <span>⌘ + Enter to dispatch</span>
+                </div>
+              </div>
             </div>
+
+            {/* Right session sidebar */}
+            <aside className="hidden lg:flex flex-col border-l border-white/8 bg-white/[0.015]">
+              <div className="p-4 border-b border-white/8">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-10 h-10 rounded-xl bg-purple-500 flex items-center justify-center text-[12px] font-bold text-white shadow-lg shadow-purple-500/20 shrink-0">
+                    G
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[12px] font-bold text-white truncate">guest</div>
+                    <div className="text-[10px] font-medium text-white/35">Workspace guest</div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between mt-4">
+                  <span className="text-[9px] font-bold uppercase tracking-widest text-purple-300">Memory Store</span>
+                  <span className="px-2 py-0.5 rounded-full bg-purple-500/12 text-purple-300 text-[8px] font-bold">4 Facts</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5 mt-2.5">
+                  {PREVIEW_MEMORIES.map((memory) => (
+                    <span key={memory} className="px-2 py-1 rounded-lg bg-white/[0.04] border border-white/5 text-[9px] font-medium text-white/45">
+                      {memory}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div className="p-4">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-widest text-white/30">
+                    <Activity className="w-3 h-3" />
+                    Session Flow
+                  </div>
+                  <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-white/[0.04]">
+                    <span className="p-1 rounded-md bg-white text-black">
+                      <List className="w-2.5 h-2.5" />
+                    </span>
+                    <span className="p-1 rounded-md text-white/30">
+                      <Map className="w-2.5 h-2.5" />
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 mt-3 px-2.5 py-2 rounded-lg bg-white/[0.025] border border-white/8">
+                  <Search className="w-3 h-3 text-white/25" />
+                  <span className="text-[9.5px] font-medium text-white/25">Search flow...</span>
+                </div>
+
+                <div className="space-y-2 mt-3">
+                  {PREVIEW_FLOW.map((step) => (
+                    <div
+                      key={step.n}
+                      className={`flex items-center gap-2 p-2.5 rounded-xl border ${
+                        step.active
+                          ? 'bg-purple-500/10 border-purple-500/25'
+                          : 'bg-white/[0.015] border-white/5'
+                      }`}
+                    >
+                      <span className={`w-5 h-5 rounded-md flex items-center justify-center text-[8px] font-bold shrink-0 ${
+                        step.active ? 'bg-purple-500/20 text-purple-200' : 'bg-white/[0.04] text-white/35'
+                      }`}>
+                        {step.n}
+                      </span>
+                      <span className={`text-[9.5px] font-semibold leading-tight truncate ${step.active ? 'text-white/80' : 'text-white/45'}`}>
+                        {step.label}
+                      </span>
+                      {step.active && <Star className="w-2.5 h-2.5 text-amber-300 shrink-0 ml-auto" fill="currentColor" />}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </aside>
           </div>
         </div>
       </div>
