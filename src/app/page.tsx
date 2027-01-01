@@ -71,6 +71,7 @@ import {
 } from 'lucide-react'
 import { AI_MODELS, ModelId } from '@/config/models'
 import { normalizeByokKeys } from '@/lib/ai/keys'
+import type { BYOKProvider } from '@/lib/ai/keys'
 import { motion, AnimatePresence, useMotionValue } from 'framer-motion'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -789,7 +790,19 @@ export type Prompt = {
   template: string
 }
 
-function ModelSelector({ selectedModel, onSelectModel }: { selectedModel: string, onSelectModel: (m: any) => void }) {
+function ModelSelector({
+  selectedModel,
+  onSelectModel,
+  byokConfigured,
+  byokEnabled,
+  onToggleByok,
+}: {
+  selectedModel: string
+  onSelectModel: (m: ModelId) => void
+  byokConfigured: Record<BYOKProvider, boolean>
+  byokEnabled: Partial<Record<BYOKProvider, boolean>>
+  onToggleByok: (provider: BYOKProvider, enabled: boolean) => void
+}) {
   const [isOpen, setIsOpen] = useState(false)
   const dropdownRef = useRef<HTMLDivElement>(null)
 
@@ -804,6 +817,10 @@ function ModelSelector({ selectedModel, onSelectModel }: { selectedModel: string
   }, [])
 
   const current = AI_MODELS.find(m => m.id === selectedModel) || AI_MODELS[0]
+  const currentProvider = current.provider
+  const showCurrentByok = Boolean(
+    currentProvider && byokConfigured[currentProvider] && byokEnabled[currentProvider]
+  )
 
   return (
     <div className="relative mt-4 flex items-center" ref={dropdownRef}>
@@ -816,6 +833,11 @@ function ModelSelector({ selectedModel, onSelectModel }: { selectedModel: string
            <current.icon className={`w-3.5 h-3.5 ${current.color}`} />
         </div>
         <span className="text-[13px] font-bold text-(--foreground) tracking-tight">{current.name}</span>
+        {showCurrentByok && (
+          <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-purple-500/20 text-purple-200 border border-purple-400/20">
+            BYOK
+          </span>
+        )}
         <ChevronDown className={`w-4 h-4 text-(--apple-gray) transition-transform duration-300 ${isOpen ? 'rotate-180' : ''}`} />
       </button>
 
@@ -826,29 +848,54 @@ function ModelSelector({ selectedModel, onSelectModel }: { selectedModel: string
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 10, scale: 0.95 }}
             transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-            className="absolute left-0 bottom-full mb-2 w-70 bg-[#1c1c1e] dark:bg-[#1c1c1e] border border-white/10 rounded-3xl shadow-[0_32px_64px_-16px_rgba(0,0,0,0.6)] overflow-hidden z-50 p-2 backdrop-blur-xl"
+            className="absolute left-0 bottom-full mb-2 w-80 bg-[#1c1c1e] dark:bg-[#1c1c1e] border border-white/10 rounded-3xl shadow-[0_32px_64px_-16px_rgba(0,0,0,0.6)] overflow-hidden z-50 p-2 backdrop-blur-xl"
           >
             <div className="px-3 py-3 flex items-center gap-2 border-b border-white/5 mb-2">
                <Activity className="w-3.5 h-3.5 text-white/40" />
                <span className="text-[10px] font-black uppercase tracking-widest text-white/40">AI Model Engine</span>
             </div>
             <div className="space-y-1">
-              {AI_MODELS.map(model => (
-                <button
-                  key={model.id}
-                  type="button"
-                  onClick={() => { onSelectModel(model.id); setIsOpen(false); }}
-                  className={`w-full flex items-center justify-between p-3 rounded-2xl transition-all ${selectedModel === model.id ? 'bg-white/10 shadow-sm' : 'border border-transparent hover:bg-white/5'}`}
-                >
-                  <div className="flex items-center gap-3">
-                    <div className={`w-9 h-9 rounded-xl flex items-center justify-center ${model.bg.replace('10', '20')}`}>
-                      <model.icon className={`w-4.5 h-4.5 ${model.color}`} />
-                    </div>
-                    <span className={`text-[13px] font-bold ${selectedModel === model.id ? 'text-white' : 'text-white/80'}`}>{model.name}</span>
+              {AI_MODELS.map(model => {
+                const provider = model.provider
+                const hasByokKey = Boolean(provider && byokConfigured[provider])
+                const byokChecked = Boolean(provider && hasByokKey && byokEnabled[provider])
+
+                return (
+                  <div
+                    key={model.id}
+                    className={`w-full flex items-center justify-between gap-2 p-2 rounded-2xl transition-all ${selectedModel === model.id ? 'bg-white/10 shadow-sm' : 'border border-transparent hover:bg-white/5'}`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => { onSelectModel(model.id); setIsOpen(false); }}
+                      className="min-w-0 flex-1 flex items-center justify-between gap-2 p-1 text-left"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${model.bg.replace('10', '20')}`}>
+                          <model.icon className={`w-4.5 h-4.5 ${model.color}`} />
+                        </div>
+                        <span className={`text-[13px] font-bold truncate ${selectedModel === model.id ? 'text-white' : 'text-white/80'}`}>{model.name}</span>
+                      </div>
+                      {selectedModel === model.id && <Check className="w-4 h-4 text-white shrink-0" />}
+                    </button>
+                    {hasByokKey && provider && (
+                      <label
+                        className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-[9px] font-black uppercase tracking-wider text-white/55 hover:text-white/90 cursor-pointer shrink-0 select-none"
+                        title={`Use your ${provider} API key for this model`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={byokChecked}
+                          onChange={(event) => onToggleByok(provider, event.target.checked)}
+                          className="w-3 h-3 accent-purple-500 cursor-pointer"
+                          aria-label={`Use your ${provider} API key for ${model.name}`}
+                        />
+                        BYOK
+                      </label>
+                    )}
                   </div>
-                  {selectedModel === model.id && <Check className="w-4 h-4 text-white" />}
-                </button>
-              ))}
+                )
+              })}
             </div>
           </motion.div>
         )}
@@ -885,6 +932,67 @@ export default function ChatPage() {
   const [showPrompts, setShowPrompts] = useState(false)
   const [prompts, setPrompts] = useState<Prompt[]>([])
   const [selectedModel, setSelectedModel] = useState<ModelId>('auto')
+  const [byokConfigured, setByokConfigured] = useState<Record<BYOKProvider, boolean>>({
+    groq: false,
+    gemini: false,
+    openai: false,
+  })
+  const [byokEnabled, setByokEnabled] = useState<Partial<Record<BYOKProvider, boolean>>>({})
+
+  // Load which providers have a key stored in the user's BYOK vault.
+  const refreshByokStatus = useCallback(async () => {
+    if (!user) {
+      setByokConfigured({ groq: false, gemini: false, openai: false })
+      return
+    }
+    try {
+      const res = await fetch('/api/byok')
+      if (!res.ok) return
+      const data = await res.json().catch(() => null)
+      if (data?.configured) {
+        setByokConfigured({
+          groq: Boolean(data.configured.groq),
+          gemini: Boolean(data.configured.gemini),
+          openai: Boolean(data.configured.openai),
+        })
+      }
+    } catch {
+      // Non-fatal: BYOK checkboxes simply stay hidden until status loads.
+    }
+  }, [user])
+
+  useEffect(() => {
+    refreshByokStatus()
+  }, [refreshByokStatus])
+
+  // Restore explicit per-provider BYOK opt-ins. Keys are never stored client-side.
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem('Frow_byok_enabled')
+      if (!raw) return
+      const parsed = JSON.parse(raw)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return
+      const next: Partial<Record<BYOKProvider, boolean>> = {}
+      for (const provider of ['groq', 'gemini', 'openai'] as const) {
+        if ((parsed as Record<string, unknown>)[provider] === true) next[provider] = true
+      }
+      setByokEnabled(next)
+    } catch {
+      // Ignore malformed preferences and default to Frow-managed keys.
+    }
+  }, [])
+
+  const handleToggleByok = (provider: BYOKProvider, enabled: boolean) => {
+    setByokEnabled(prev => {
+      const next = { ...prev, [provider]: enabled }
+      try {
+        localStorage.setItem('Frow_byok_enabled', JSON.stringify(next))
+      } catch {
+        // Preference persistence is best-effort only.
+      }
+      return next
+    })
+  }
 
   // Load user's model preference from profile
   useEffect(() => {
@@ -951,13 +1059,14 @@ export default function ChatPage() {
       }
       if (!cancelled && allSucceeded) {
         localStorage.removeItem('Frow_keys')
+        refreshByokStatus()
       }
     }
     migrate()
     return () => {
       cancelled = true
     }
-  }, [user])
+  }, [user, refreshByokStatus])
 
   // Save model preference when changed
   const handleModelChange = async (model: ModelId) => {
@@ -1957,6 +2066,11 @@ export default function ChatPage() {
     
     // If image is attached with no text, use a default vision prompt
     const displayContent = rawContent.trim() || (hasImage ? 'What is in this image?' : '')
+    const selectedModelConfig = AI_MODELS.find(m => m.id === selectedModel)
+    const selectedProvider = selectedModelConfig?.provider ?? null
+    const useByokForRequest = Boolean(
+      selectedProvider && byokConfigured[selectedProvider] && byokEnabled[selectedProvider]
+    )
     
     userScrolledUpRef.current = false
 
@@ -2063,6 +2177,7 @@ export default function ChatPage() {
           messages: messages.slice(-20), // Send last 20 messages for context
           chatId,
           selectedModel: selectedModel !== 'auto' ? selectedModel : undefined,
+          useByok: useByokForRequest,
         }),
         signal: abortControllerRef.current.signal
       })
@@ -2252,7 +2367,7 @@ export default function ChatPage() {
         void fetch('/api/chat/title', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ chatId: activeChatId, messages: titleMessages }),
+          body: JSON.stringify({ chatId: activeChatId, messages: titleMessages, useByok: useByokForRequest, selectedModel: selectedModel !== 'auto' ? selectedModel : undefined }),
         })
           .then(async res => {
             if (!res.ok) throw new Error(`Title request failed (${res.status})`)
@@ -2951,7 +3066,13 @@ export default function ChatPage() {
                 />
                 
                 {/* Model Selection Dropdown */}
-                <ModelSelector selectedModel={selectedModel} onSelectModel={handleModelChange} />
+                <ModelSelector
+                  selectedModel={selectedModel}
+                  onSelectModel={handleModelChange}
+                  byokConfigured={byokConfigured}
+                  byokEnabled={byokEnabled}
+                  onToggleByok={handleToggleByok}
+                />
               </form>
 
               {/* Hidden document/file input */}
@@ -3298,13 +3419,13 @@ export default function ChatPage() {
         )}
       </AnimatePresence>
 
-      {showSettings && <SettingsModal onClose={() => setShowSettings(false)} shortcuts={shortcuts} updateShortcut={updateShortcut} resetShortcuts={resetShortcuts} />}
+      {showSettings && <SettingsModal onClose={() => setShowSettings(false)} shortcuts={shortcuts} updateShortcut={updateShortcut} resetShortcuts={resetShortcuts} onByokChange={refreshByokStatus} />}
       {showPrompts && <PromptManager userId={user?.id} onClose={() => setShowPrompts(false)} onSelect={(p) => setInput(p)} />}
     </div>
   )
 }
 
-function SettingsModal({ onClose, shortcuts, updateShortcut, resetShortcuts }: { onClose: () => void, shortcuts: any, updateShortcut: (id: ShortcutId, key: string) => void, resetShortcuts: () => void }) {
+function SettingsModal({ onClose, shortcuts, updateShortcut, resetShortcuts, onByokChange }: { onClose: () => void, shortcuts: any, updateShortcut: (id: ShortcutId, key: string) => void, resetShortcuts: () => void, onByokChange?: () => void | Promise<void> }) {
   const [activeTab, setActiveTab] = useState<'general' | 'personalization' | 'shortcuts'>('general')
   const [keys, setKeys] = useState({ groq: '', gemini: '', openai: '' })
   const [configured, setConfigured] = useState({ groq: false, gemini: false, openai: false })
@@ -3391,6 +3512,7 @@ function SettingsModal({ onClose, shortcuts, updateShortcut, resetShortcuts }: {
       // Clear the write-only inputs now that the server holds the keys.
       setKeys({ groq: '', gemini: '', openai: '' })
       await loadByokStatus()
+      await onByokChange?.()
       toast("Configuration updated", "success")
       onClose()
     } catch (err: any) {
@@ -3410,6 +3532,7 @@ function SettingsModal({ onClose, shortcuts, updateShortcut, resetShortcuts }: {
       }
       setConfigured(prev => ({ ...prev, [provider]: false }))
       setKeys(prev => ({ ...prev, [provider]: '' }))
+      await onByokChange?.()
       toast(`${provider} key removed`, "success")
     } catch (err: any) {
       toast(`Remove failed: ${err.message}`, "error")

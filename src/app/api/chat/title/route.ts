@@ -2,7 +2,8 @@ import { createClient } from '@/utils/supabase/server'
 import { NextResponse } from 'next/server'
 import { aiService } from '@/lib/ai'
 import { cleanGeneratedTitle, generateFallbackTitle, isDefaultChatTitle, isPromptEchoTitle } from '@/lib/chat/title'
-import type { BYOKKeys } from '@/lib/ai/keys'
+import type { BYOKKeys, BYOKProvider } from '@/lib/ai/keys'
+import { getProviderForModel } from '@/lib/ai/router'
 import { getUserByokKeys } from '@/lib/ai/byok-store.server'
 
 export const dynamic = 'force-dynamic'
@@ -17,7 +18,7 @@ export async function POST(req: Request) {
     }
 
     const body = await req.json().catch(() => ({}))
-    const { messages, chatId, prompt } = body || {}
+    const { messages, chatId, prompt, useByok, selectedModel } = body || {}
 
     // Extract user prompt from direct parameter or message array
     let userPrompt = ''
@@ -52,9 +53,15 @@ export async function POST(req: Request) {
       }
     }
 
-    // Decrypt the authenticated user's stored BYOK keys for this request only.
-    // Keys never come from the request body and are never returned to the client.
-    const byokKeys: BYOKKeys | undefined = await getUserByokKeys(user.id)
+    // Only decrypt the user's BYOK key when they explicitly opted in for the
+    // selected model's provider. Keys never come from the request body.
+    let byokKeys: BYOKKeys | undefined
+    if (useByok === true && typeof selectedModel === 'string' && selectedModel !== 'auto') {
+      const provider = getProviderForModel(selectedModel) as BYOKProvider
+      const storedByokKeys = await getUserByokKeys(user.id)
+      const providerKey = storedByokKeys?.[provider]
+      if (providerKey) byokKeys = { [provider]: providerKey }
+    }
 
     const conversation = Array.isArray(messages)
       ? messages

@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/utils/supabase/server'
 import { aiService } from '@/lib/ai'
-import { AIRouter, UnsupportedModelCapabilityError } from '@/lib/ai/router'
+import { AIRouter, UnsupportedModelCapabilityError, getProviderForModel } from '@/lib/ai/router'
 import { collectSecretValues, redactError } from '@/lib/ai/keys'
+import type { BYOKKeys, BYOKProvider } from '@/lib/ai/keys'
 import { getUserByokKeys } from '@/lib/ai/byok-store.server'
 import { RoutingDecision } from '@/lib/ai/types'
 import {
@@ -101,9 +102,17 @@ export async function POST(req: Request) {
       selectedModel,
     } = payload
 
-    // BYOK keys are resolved from the authenticated user's encrypted server vault.
+    // BYOK keys are only used when the user explicitly opts in for the selected
+    // model's provider. Otherwise Frow's default provider keys handle the request.
     // Client-supplied keys are never trusted or read from the request body.
-    const byokKeys = await getUserByokKeys(user.id)
+    const wantsByok = payload.useByok === true || payload.byok === true
+    let byokKeys: BYOKKeys | undefined
+    if (wantsByok && typeof selectedModel === 'string' && selectedModel !== 'auto') {
+      const provider = getProviderForModel(selectedModel) as BYOKProvider
+      const storedByokKeys = await getUserByokKeys(user.id)
+      const providerKey = storedByokKeys?.[provider]
+      if (providerKey) byokKeys = { [provider]: providerKey }
+    }
     redactionSecrets = collectSecretValues(byokKeys, [
       process.env.GROQ_API_KEY,
       process.env.GEMINI_API_KEY,
