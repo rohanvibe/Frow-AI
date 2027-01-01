@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { motion, useScroll, useTransform, useMotionValueEvent } from 'framer-motion'
 import {
   Activity,
@@ -1014,6 +1014,14 @@ export function LandingPage({ onEnter, onTryDemo }: LandingPageProps) {
   const [isScrolled, setIsScrolled] = useState(false)
   const [activeTool, setActiveTool] = useState(TOOL_TABS[0].id)
   const [openFaq, setOpenFaq] = useState<number | null>(0)
+
+  // First-time visitors start slightly down the page so the hero CTAs are in view.
+  useEffect(() => {
+    const seenKey = 'Frow_landing_seen'
+    if (localStorage.getItem(seenKey)) return
+    localStorage.setItem(seenKey, 'true')
+    window.scrollTo(0, 120)
+  }, [])
 
   useMotionValueEvent(scrollY, 'change', (latest) => {
     if (latest > 120) {
