@@ -2833,7 +2833,7 @@ export default function ChatPage() {
         )}
 
         <div 
-           className={`flex-1 min-w-0 overflow-x-hidden ${messages.length === 0 ? 'overflow-y-hidden' : 'overflow-y-auto'} custom-scrollbar scroll-smooth relative z-10`} 
+           className="flex-1 min-w-0 overflow-x-hidden overflow-y-auto custom-scrollbar scroll-smooth relative z-10"
            id="chat-messages-container"
            onScroll={(e) => {
               const target = e.currentTarget
@@ -4041,12 +4041,12 @@ function EmptyState({ onCreateNew, onSelectPrompt }: { onCreateNew: () => void, 
       initial={{ opacity: 0, scale: 0.95 }} 
       animate={{ opacity: 1, scale: 1 }} 
       transition={{ type: 'spring', damping: 28, stiffness: 220 }} 
-      className="h-full flex flex-col items-center justify-center text-center space-y-6 md:space-y-8 px-6 max-w-2xl mx-auto py-10 pt-20"
+      className="min-h-full flex flex-col items-center justify-center text-center space-y-4 md:space-y-6 px-6 max-w-2xl mx-auto py-8 md:py-12"
     >
       <motion.div 
         animate={{ y: [0, -10, 0] }}
         transition={{ repeat: Infinity, duration: 6, ease: "easeInOut" }}
-        className="relative group hidden md:block w-64 h-64 mb-4"
+        className="relative group hidden md:block w-40 h-40 md:w-48 md:h-48"
       >
         <div className="absolute inset-0 bg-purple-500/10 blur-[50px] rounded-full group-hover:bg-purple-500/20 transition-colors duration-700" />
         <img src="/Frow.svg" alt="Frow Mascot" className="w-full h-full object-contain relative z-10 drop-shadow-[0_0_30px_rgba(0,240,255,0.15)] group-hover:scale-105 transition-transform duration-500" />

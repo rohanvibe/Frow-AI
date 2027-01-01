@@ -46,6 +46,7 @@ import {
   Star,
   Sun,
   Terminal,
+  UserRound,
   Zap,
 } from 'lucide-react'
 import { Button, Logo } from '@/components/ui'
@@ -311,8 +312,8 @@ function ChatPreview() {
 
               <div className="p-3 border-t border-white/8 space-y-2">
                 <div className="flex items-center gap-2.5 p-2.5 rounded-xl bg-white/[0.03] border border-white/8">
-                  <div className="w-8 h-8 rounded-lg bg-purple-500 flex items-center justify-center text-[10px] font-bold text-white shrink-0">
-                    G
+                  <div className="w-8 h-8 rounded-lg bg-purple-500 flex items-center justify-center text-white shrink-0">
+                    <UserRound className="w-4 h-4" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="text-[8px] font-bold uppercase tracking-widest text-white/30">Account</div>
@@ -494,8 +495,8 @@ battery_kwh = load_kw * night_hours / usable_depth`}</code>
             <aside className="hidden lg:flex flex-col border-l border-white/8 bg-white/[0.015]">
               <div className="p-4 border-b border-white/8">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-10 h-10 rounded-xl bg-purple-500 flex items-center justify-center text-[12px] font-bold text-white shadow-lg shadow-purple-500/20 shrink-0">
-                    G
+                  <div className="w-10 h-10 rounded-xl bg-purple-500 flex items-center justify-center text-white shadow-lg shadow-purple-500/20 shrink-0">
+                    <UserRound className="w-5 h-5" />
                   </div>
                   <div className="min-w-0">
                     <div className="text-[12px] font-bold text-white truncate">guest</div>
