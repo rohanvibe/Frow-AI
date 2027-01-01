@@ -1729,6 +1729,13 @@ export default function ChatPage() {
 
   const scrollToBottom = () => {
     if (loading && userScrolledUpRef.current) return;
+    // Empty state should open at the top so the mascot and heading are in frame,
+    // not scrolled down by the bottom spacer.
+    if (messages.length === 0) {
+      const container = document.getElementById('chat-messages-container')
+      if (container) container.scrollTop = 0
+      return
+    }
     messagesEndRef.current?.scrollIntoView({ behavior: loading ? 'auto' : 'smooth' })
   }
 
@@ -2907,7 +2914,7 @@ export default function ChatPage() {
               </div>
             </div>
           )}
-          <div ref={messagesEndRef} className="h-20" />
+          {messages.length > 0 && <div ref={messagesEndRef} className="h-20" />}
         </div>
 
         <div className="p-4 md:p-12 relative z-20">
